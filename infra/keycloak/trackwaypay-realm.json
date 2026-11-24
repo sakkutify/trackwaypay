@@ -1,0 +1,75 @@
+{
+  "realm": "trackwaypay",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "clients": [
+    {
+      "clientId": "trackwaypay-dashboard",
+      "name": "TrackwayPay Dashboard",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://localhost:5173/*",
+        "http://127.0.0.1:5173/*"
+      ],
+      "webOrigins": [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5173/##http://127.0.0.1:5173/"
+      },
+      "protocolMappers": [
+        {
+          "name": "TrackwayPay API audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "trackwaypay-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "85a80a50-3242-4c29-93b1-d30297d0501a",
+      "username": "merchant-a",
+      "firstName": "Northstar",
+      "lastName": "Store",
+      "email": "merchant-a@example.test",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "trackwaypay-local-a",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "d31cb383-6367-4d40-b4ab-176288c06335",
+      "username": "merchant-b",
+      "firstName": "Harbor",
+      "lastName": "Store",
+      "email": "merchant-b@example.test",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "trackwaypay-local-b",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

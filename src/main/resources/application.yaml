@@ -1,0 +1,43 @@
+server:
+  address: 127.0.0.1
+  port: ${TRACKWAYPAY_PORT:8080}
+spring:
+  application:
+    name: trackwaypay
+  task:
+    scheduling:
+      pool:
+        size: 3
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+  kafka:
+    bootstrap-servers: ${TRACKWAYPAY_KAFKA_BOOTSTRAP:127.0.0.1:9092}
+    producer:
+      acks: all
+      properties:
+        max.block.ms: 5000
+        delivery.timeout.ms: 10000
+        request.timeout.ms: 5000
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${TRACKWAYPAY_OIDC_ISSUER:http://localhost:8081/realms/trackwaypay}
+          audiences: ${TRACKWAYPAY_OIDC_AUDIENCE:trackwaypay-api}
+  data:
+    redis:
+      host: ${TRACKWAYPAY_REDIS_HOST:127.0.0.1}
+      port: ${TRACKWAYPAY_REDIS_PORT:6379}
+      password: ${TRACKWAYPAY_REDIS_PASSWORD:}
+      connect-timeout: 2s
+      timeout: 2s
+  datasource:
+    url: ${TRACKWAYPAY_DB_URL:jdbc:postgresql://127.0.0.1:5432/trackwaypay}
+    username: ${TRACKWAYPAY_DB_USER:trackwaypay}
+    password: ${TRACKWAYPAY_DB_PASSWORD:trackwaypay-local}

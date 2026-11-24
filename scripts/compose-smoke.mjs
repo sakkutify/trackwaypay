@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+
+const issuer = 'http://localhost:8081/realms/trackwaypay';
+const dashboard = 'http://127.0.0.1:5173';
+const clientId = 'trackwaypay-dashboard';
+const redirect = dashboard + '/';
+
+async function until(check, message, timeout = 75000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    try { if (await check()) return; } catch { /* Service may still be starting. */ }
+    await new Promise(resolve => setTimeout(resolve, 700));
+  }
+  throw new Error(message);
+}
+
+async function login(username, password) {
+  const verifier = randomBytes(32).toString('base64url');
+  const state = randomUUID();
+  const authorization = new URL(issuer + '/protocol/openid-connect/auth');
+  authorization.search = new URLSearchParams({
+    client_id: clientId, redirect_uri: redirect, response_type: 'code', scope: 'openid',
+    code_challenge_method: 'S256',
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'), state
+  });
+  const page = await fetch(authorization);
+  assert.equal(page.status, 200);
+  const cookies = page.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ');
+  const form = (await page.text()).match(/<form[^>]*id="kc-form-login"[^>]*action="([^"]+)"/);
+  assert.ok(form, 'Keycloak login form');
+  const action = form[1].replaceAll('&amp;', '&');
+  assert.equal(new URL(action).origin, new URL(issuer).origin);
+  const signedIn = await fetch(action, {
+    method: 'POST', redirect: 'manual', headers: { Cookie: cookies, Origin: new URL(issuer).origin },
+    body: new URLSearchParams({ username, password, credentialId: '' })
+  });
+  assert.equal(signedIn.status, 302);
+  const callback = new URL(signedIn.headers.get('location'));
+  assert.equal(callback.origin, dashboard);
+  assert.equal(callback.searchParams.get('state'), state);
+  const exchanged = await fetch(issuer + '/protocol/openid-connect/token', {
+    method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'authorization_code', client_id: clientId,
+      redirect_uri: redirect, code: callback.searchParams.get('code'), code_verifier: verifier
+    })
+  });
+  assert.equal(exchanged.status, 200);
+  return (await exchanged.json()).access_token;
+}
+
+await until(async () => (await fetch(issuer + '/.well-known/openid-configuration')).ok, 'Keycloak did not start');
+await until(async () => (await fetch(dashboard + '/api/payments')).status === 401, 'Dashboard proxy did not reach API');
+assert.match(await (await fetch(dashboard)).text(), /<div id="root"><\/div>/);
+
+const first = await login('merchant-a', 'trackwaypay-local-a');
+const second = await login('merchant-b', 'trackwaypay-local-b');
+const authorizationKey = randomUUID();
+const order = { orderReference: 'compose-' + authorizationKey.slice(0, 8), amountPaise: 100000 };
+const request = (path, token, options = {}) => fetch(dashboard + '/api/payments' + path, {
+  ...options, headers: { Authorization: 'Bearer ' + token, ...options.headers },
+});
+const write = (path, key, body) => request(path, first, {
+  method: 'POST', headers: { 'Idempotency-Key': key, 'Content-Type': 'application/json' },
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+const creation = await write('', authorizationKey, order);
+assert.equal(creation.status, 201);
+const payment = await creation.json();
+assert.equal((await (await write('', authorizationKey, order)).json()).id, payment.id);
+assert.equal((await request('/' + payment.id, second)).status, 404);
+const captureKey = randomUUID();
+assert.equal((await write('/' + payment.id + '/capture', captureKey)).status, 200);
+assert.equal((await write('/' + payment.id + '/capture', captureKey)).status, 200);
+
+const read = async function (suffix = '') {
+  const response = await request('/' + payment.id + suffix, first);
+  assert.equal(response.status, 200);
+  return response.json();
+};
+await until(async () => (await read()).payment.status === 'SETTLED', 'Kafka settlement did not complete');
+assert.equal((await write('/' + payment.id + '/refund', randomUUID())).status, 200);
+await until(async () => {
+  const delivery = await read('/notifications');
+  const states = delivery.filter(event => event.state === 'DELIVERED' && event.receivedAt).map(event => event.paymentStatus);
+  return ['CAPTURED', 'SETTLED', 'REFUNDED'].every(state => states.includes(state));
+}, 'Webhook receipt missing');
+const result = await read();
+assert.deepEqual(result.timeline.map(event => event.status), ['AUTHORIZED', 'CAPTURED', 'SETTLED', 'REFUNDED']);
+assert.deepEqual(result.ledger.map(posting => posting.journalKind), ['CAPTURE', 'CAPTURE', 'SETTLEMENT', 'SETTLEMENT', 'REFUND', 'REFUND']);
+console.log('Compose demo passed: OIDC, merchant isolation, idempotent capture, Kafka settlement, refund, balanced ledger and signed receipts.');

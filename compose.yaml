@@ -1,0 +1,115 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: trackwaypay
+      POSTGRES_USER: trackwaypay
+      POSTGRES_PASSWORD: trackwaypay-local
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U trackwaypay -d trackwaypay"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  kafka:
+    image: apache/kafka:4.1.1
+    ports:
+      - "127.0.0.1:9092:9092"
+    volumes:
+      - kafka-data:/tmp/kraft-combined-logs
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: HOST://:9092,INTERNAL://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: HOST://localhost:9092,INTERNAL://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:PLAINTEXT,INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:29092", "--list"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+
+  redis:
+    image: redis:8-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm", "--hostname=${TRACKWAYPAY_KEYCLOAK_URL:-http://localhost:8081}"]
+    ports:
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - ./infra/keycloak/trackwaypay-realm.json:/opt/keycloak/data/import/trackwaypay-realm.json:ro
+
+  api:
+    profiles: ["app"]
+    build: .
+    init: true
+    environment: &api-env
+      SERVER_ADDRESS: 0.0.0.0
+      TRACKWAYPAY_DB_URL: jdbc:postgresql://postgres:5432/trackwaypay
+      TRACKWAYPAY_DB_USER: trackwaypay
+      TRACKWAYPAY_DB_PASSWORD: trackwaypay-local
+      TRACKWAYPAY_REDIS_HOST: redis
+      TRACKWAYPAY_KAFKA_BOOTSTRAP: kafka:29092
+      TRACKWAYPAY_WEBHOOKS_SECRET: ${TRACKWAYPAY_WEBHOOKS_SECRET:-trackwaypay-local-demo-signing-secret}
+      TRACKWAYPAY_OIDC_ISSUER: ${TRACKWAYPAY_KEYCLOAK_URL:-http://localhost:8081}/realms/trackwaypay
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://keycloak:8080/realms/trackwaypay/protocol/openid-connect/certs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+
+  worker:
+    profiles: ["app"]
+    build: .
+    init: true
+    environment:
+      <<: *api-env
+      SPRING_MAIN_WEB_APPLICATION_TYPE: none
+      TRACKWAYPAY_SETTLEMENT_ENABLED: "true"
+      TRACKWAYPAY_WEBHOOKS_URL: http://api:8080/api/demo-store/webhooks
+    depends_on:
+      api:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  dashboard:
+    profiles: ["app"]
+    build:
+      context: ./frontend
+      args:
+        VITE_KEYCLOAK_URL: ${TRACKWAYPAY_KEYCLOAK_URL:-http://localhost:8081}
+    ports:
+      - "127.0.0.1:5173:8080"
+    depends_on:
+      api:
+        condition: service_started
+
+volumes:
+  postgres-data:
+  kafka-data:
