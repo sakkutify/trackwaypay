@@ -99,6 +99,10 @@ The worker retries network failures, HTTP 408/429 and server errors with exponen
 
 Start a Redis instance and provide a separate PostgreSQL test database through `TRACKWAYPAY_DB_URL`, `TRACKWAYPAY_DB_USER`, and `TRACKWAYPAY_DB_PASSWORD`, then run `mvn verify`. Set `TRACKWAYPAY_REDIS_PORT` if Redis uses a non-default port. The HTTP suite uses locally signed test JWTs and the Kafka recovery tests start their own embedded broker. The integration tests are skipped without an explicit database URL.
 
+## CI pipelines
+
+GitHub Actions runs backend integration tests and a full Docker Compose smoke test. For a Jenkins controller and Linux agent, follow the [Jenkins setup guide](docs/jenkins.md).
+
 ## Load test
 
 See the [local benchmark results](docs/benchmark.md) for the measured baseline and its scope.
