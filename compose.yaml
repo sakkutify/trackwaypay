@@ -10,17 +10,17 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U trackwaypay -d trackwaypay"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U trackwaypay -d trackwaypay"]
       interval: 2s
       timeout: 3s
       retries: 15
 
   kafka:
-    image: apache/kafka:4.1.1
+    build: ./infra/kafka
     ports:
       - "127.0.0.1:9092:9092"
     volumes:
-      - kafka-data:/tmp/kraft-combined-logs
+      - kafka-data:/var/lib/trackwaypay-kafka
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -33,7 +33,7 @@ services:
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+      KAFKA_LOG_DIRS: /var/lib/trackwaypay-kafka
 
     healthcheck:
       test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:29092", "--list"]
