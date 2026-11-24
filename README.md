@@ -34,7 +34,7 @@ npm ci
 npm run dev
 ```
 
-Open http://127.0.0.1:5173 and sign in. The dashboard shows the 100 most recent payments for the signed-in merchant and receives authenticated server-sent events and refreshes the current payment snapshot when it reconnects. Select a row to inspect the timeline and ledger postings. Use the Settlements view for captured or settled payments and the Ledger view for payments with journal entries.
+Open link http://127.0.0.1:5173 and sign in. The dashboard shows the 100 most recent payments for the signed-in merchant and receives authenticated server-sent events and refreshes the current payment snapshot when it reconnects. Select a row to inspect the timeline and ledger postings. Use the Settlements view for captured or settled payments and the Ledger view for payments with journal entries.
 
 The Vite server proxies `/api` to the local Spring Boot API. Set `TRACKWAYPAY_DEV_API` for a different local API address or `VITE_KEYCLOAK_URL` for another Keycloak server. Run `npm run build` for the frontend bundle and serve it behind a same-origin `/api` reverse proxy when hosting it.
 
