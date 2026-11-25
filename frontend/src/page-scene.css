@@ -1,0 +1,96 @@
+.site-shell {
+  isolation: isolate;
+  position: relative;
+  min-height: 100vh;
+  --scene-side: #101713f5;
+  --scene-center: #101713a8;
+  --scene-edge: #10171316;
+  --scene-bottom: #10171380;
+  --pointer-color: #c9ff93;
+}
+.page-scene {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.scene-artwork {
+  position: absolute;
+  inset: -11% auto auto -11%;
+  width: 122%;
+  height: 122%;
+  max-width: none;
+  object-fit: cover;
+  object-position: 64% 58%;
+}
+.page-scene::after {
+  position: absolute;
+  content: '';
+  inset: 0;
+  background: linear-gradient(90deg, var(--scene-side) 5%, var(--scene-center) 47%, var(--scene-edge) 100%),
+    linear-gradient(0deg, var(--scene-bottom), transparent 72%);
+}
+.site-shell[data-scene="merchant"] .page-scene { opacity: .48; }
+.pointer-graphic { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .scene-artwork {
+    transform: translate3d(
+      calc(3vw - var(--scene-progress, 0) * 13vw),
+      calc(3vh - var(--scene-progress, 0) * 12vh),
+      0
+    );
+  }
+}
+@media (any-hover: hover) and (any-pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .pointer-graphic {
+    display: block;
+    position: fixed;
+    z-index: 5;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    color: var(--pointer-color);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 150ms ease-out;
+  }
+  .pointer-graphic[data-visible="true"] { opacity: .78; }
+  .pointer-graphic::before {
+    content: '';
+    position: absolute;
+    width: 104px;
+    height: 104px;
+    inset: -52px;
+    background: radial-gradient(circle, color-mix(in srgb, currentColor 15%, transparent), transparent 70%);
+  }
+  .pointer-orbit {
+    position: absolute;
+    inset: -19px;
+    width: 38px;
+    height: 38px;
+    border: 1px solid color-mix(in srgb, currentColor 63%, transparent);
+    border-radius: 50%;
+  }
+  .pointer-graphic[data-visible="true"] .pointer-orbit { animation: pointer-orbit 4s linear infinite; }
+  .pointer-orbit::before, .pointer-orbit::after {
+    content: '';
+    position: absolute;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 9px currentColor;
+  }
+  .pointer-orbit::before { width: 5px; height: 5px; top: 1px; left: 3px; }
+  .pointer-orbit::after { width: 3px; height: 3px; right: 1px; bottom: 6px; }
+  @keyframes pointer-orbit {
+    to { transform: rotate(1turn); }
+  }
+}
+@media (max-width: 700px) {
+  .scene-artwork { object-position: 78% center; }
+  .page-scene::after {
+    background: linear-gradient(180deg, var(--scene-side) 3%, var(--scene-center) 40%, transparent 69%),
+      linear-gradient(90deg, var(--scene-center), var(--scene-edge)),
+      linear-gradient(0deg, var(--scene-bottom), transparent 38%);
+  }
