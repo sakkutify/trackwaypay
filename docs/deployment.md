@@ -9,7 +9,7 @@ docker compose --profile app up -d --build --wait
 node scripts/compose-smoke.mjs
 ```
 
-The dashboard is at http://127.0.0.1:5173. Local Keycloak is at http://localhost:8081. The Compose smoke test signs in as two demo merchants and checks isolation, request retries, Kafka settlement, refund, ledger entries and signed webhook receipts. The same check runs in GitHub Actions. For development with a host-side API and Vite, use `docker compose up -d --wait` to start only the infrastructure. The two modes use the same host ports.
+The public demo is at http://127.0.0.1:5173 and the merchant dashboard is at http://127.0.0.1:5173/dashboard. Local Keycloak is at http://localhost:8081. The Compose smoke test signs in as two demo merchants and checks isolation, request retries, Kafka settlement, refund, ledger entries and signed webhook receipts. The same check runs in GitHub Actions. For development with a host-side API and Vite, use `docker compose up -d --wait` to start only the infrastructure. The two modes use the same host ports.
 
 ## Hosted demo
 
@@ -20,7 +20,7 @@ Run containers on a Linux host or a platform that supports long-running API and 
 | Dashboard | HTTPS and a same-origin reverse proxy for `/api/`. Disable buffering for SSE and allow connections to stay open for at least 55 seconds. Rebuild the frontend with `VITE_KEYCLOAK_URL` set to the hosted identity service. |
 | API | Bind to the container network. Configure PostgreSQL, Redis, the external Keycloak issuer, and the webhook signing secret. If the key set is reached over a private service address, configure the JWT JWK set URI separately while retaining the public issuer. |
 | Worker | Share PostgreSQL with the API. Configure Kafka and the demo webhook receiver URL. Enable settlement and use the same signing secret as the receiver. |
-| Keycloak | Use a persistent database and the production profile, with a public HTTPS hostname. Set exact dashboard redirect, logout and web origin values. Create demo credentials for the hosted realm. |
+| Keycloak | Use a persistent database and the production profile, with a public HTTPS hostname. Allow the exact `/dashboard` URL for sign-in, the root URL for post-logout redirection, and the site's HTTPS origin for web origins. Create demo credentials for the hosted realm. |
 | PostgreSQL, Kafka, Redis | Keep data services on private networks. Use persistent storage for PostgreSQL and Kafka. Configure Redis credentials and TLS for a managed instance as applicable. |
 
 Local Compose uses loopback-exposed infrastructure, a single Kafka broker, development Keycloak and local demo credentials. Keep these settings for local testing. For a hosted sandbox, provision private services and update the environment and reverse proxy for the chosen host.

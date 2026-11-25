@@ -6,7 +6,7 @@ TrackwayPay is a payment processing sandbox for simulated INR payments. The API 
 
 ### Full container demo
 
-Run `docker compose --profile app up -d --build --wait` from the project root. Open http://127.0.0.1:5173, or run `node scripts/compose-smoke.mjs` to exercise the stack through the same URL. See the [release checklist](docs/deployment.md) for hosted configuration.
+Run `docker compose --profile app up -d --build --wait` from the project root. Open http://127.0.0.1:5173 for the interactive demo or http://127.0.0.1:5173/dashboard for merchant sign-in. Run `node scripts/compose-smoke.mjs` to exercise the stack through the same URL. See the [release checklist](docs/deployment.md) for hosted configuration.
 
 ### Host-side development
 Use Java 21, Maven 3.9+ and Docker Compose. Start PostgreSQL, Kafka, Redis and Keycloak, then run the API and worker in separate PowerShell windows.
@@ -34,7 +34,7 @@ npm ci
 npm run dev
 ```
 
-Open http://127.0.0.1:5173 and sign in. The dashboard shows the 100 most recent payments for the signed-in merchant and receives authenticated server-sent events and refreshes the current payment snapshot when it reconnects. Select a row to inspect the timeline and ledger postings. Use the Settlements view for captured or settled payments and the Ledger view for payments with journal entries.
+Open http://127.0.0.1:5173/dashboard and sign in. The dashboard shows the 100 most recent payments for the signed-in merchant and receives authenticated server-sent events and refreshes the current payment snapshot when it reconnects. Select a row to inspect the timeline and ledger postings. Use the Settlements view for captured or settled payments and the Ledger view for payments with journal entries.
 
 The Vite server proxies `/api` to the local Spring Boot API. Set `TRACKWAYPAY_DEV_API` for a different local API address or `VITE_KEYCLOAK_URL` for another Keycloak server. Run `npm run build` for the frontend bundle and serve it behind a same-origin `/api` reverse proxy when hosting it.
 

@@ -1,23 +1,33 @@
 import { createRoot } from 'react-dom/client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
-  ArrowDownUp, BookOpen, Check, ChevronRight, CircleHelp, CreditCard, Landmark, LogOut,
-  Plus, ReceiptText, RefreshCw, Search, X,
+  Activity, BookOpen, Check, ChevronRight, CircleHelp, CreditCard, Landmark, LogOut,
+  Plus, RefreshCw, Search, Webhook, X,
 } from 'lucide-react';
 
 import {
-  ApiError, authorize, getPayment, listNotifications, listPayments, replayNotification,
-  session, sessionReady, signIn, signOut, statuses, streamPayments, updatePayment,
+  ApiError, authorize, getPayment, initializeSession, listNotifications, listPayments, replayNotification,
+  session, signIn, signOut, statuses, streamPayments, updatePayment,
 } from './api';
 import type { Notification, Operation, Outcome, PaymentDetails, PaymentInput, PaymentSummary, Status } from './api';
+import { Brand } from './brand';
+import { Landing } from './landing';
+import { DashboardOverview } from './dashboard-overview';
+import { PageScene } from './page-scene';
 import './styles.css';
+import './dashboard.css';
 
 type View = 'Payments' | 'Settlements' | 'Ledger';
 const navigation = [
   { title: 'Payments', icon: CreditCard },
   { title: 'Settlements', icon: Landmark },
   { title: 'Ledger', icon: BookOpen },
+] as const;
+const detailTabs = [
+  { name: 'Activity', icon: Activity },
+  { name: 'Ledger', icon: BookOpen },
+  { name: 'Webhooks', icon: Webhook },
 ] as const;
 const labels: Record<Status, string> = {
   AUTHORIZED: 'Authorized', CAPTURED: 'Captured', SETTLED: 'Settled', REFUNDED: 'Refunded',
@@ -31,10 +41,6 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
 const readable = (value: string) => value.toLowerCase().replaceAll('_', ' ').replace(/^./, char => char.toUpperCase());
 const errorMessage = (error: unknown) => error instanceof ApiError ? error.message : 'Connection interrupted. Please retry.';
 
-function Brand() {
-  return <div className="brand"><span className="brand-icon"><ArrowDownUp size={19} strokeWidth={2.5}/></span>TrackwayPay</div>;
-}
-
 function Badge({ status }: { status: Status }) {
   return <span className={'badge ' + status.toLowerCase()}>{labels[status]}</span>;
 }
@@ -43,10 +49,11 @@ function Dialog({ title, children, onClose, locked = false }: {
   title: string; children: ReactNode; onClose: () => void; locked?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => { dialog.current?.showModal(); }, []);
-  return <dialog ref={dialog} onCancel={event => { event.preventDefault(); if (!locked) onClose(); }}>
+  return <dialog ref={dialog} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); if (!locked) onClose(); }}>
     <div className="dialog-header">
-      <h2>{title}</h2>
+      <h2 id={titleId}>{title}</h2>
       <button type="button" className="icon-button" aria-label="Close dialog" onClick={onClose} disabled={locked}><X size={19}/></button>
     </div>
     {children}
@@ -110,6 +117,16 @@ function PaymentPanel({ details, notifications, close, onAction, onRefresh }: {
   onAction: (operation: Operation) => void; onRefresh: () => void;
 }) {
   const { payment, timeline, ledger } = details;
+  const [tab, setTab] = useState<(typeof detailTabs)[number]['name']>('Activity');
+  const tabId = useId();
+  const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  const panel = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (window.matchMedia('(max-width: 850px)').matches) {
+      panel.current?.scrollIntoView({ block: 'start' });
+    }
+  }, []);
   const [replaying, setReplaying] = useState<number>();
   const [replayError, setReplayError] = useState('');
 
@@ -125,12 +142,14 @@ function PaymentPanel({ details, notifications, close, onAction, onRefresh }: {
       setReplaying(undefined);
     }
   }
-  return <aside className="panel" aria-label="Payment details">
+  return <aside ref={panel} className="panel" aria-label="Payment details">
     <div className="panel-top"><span>Payment details</span><button className="icon-button" aria-label="Close payment details" onClick={close}><X size={18}/></button></div>
     <div className="panel-inner">
-      <div className="amount-row"><strong>{money(payment.amountPaise)}</strong><Badge status={payment.status}/></div>
-      <div className="payment-reference">{payment.orderReference}</div>
-      <div className="payment-id" title={payment.id}>{payment.id}</div>
+      <div className="payment-overview">
+        <div className="payment-reference">{payment.orderReference}</div>
+        <div className="amount-row"><strong>{money(payment.amountPaise)}</strong><Badge status={payment.status}/></div>
+        <div className="payment-id" title={payment.id}>{payment.id}</div>
+      </div>
       {(payment.status === 'AUTHORIZED' || payment.status === 'SETTLED' || payment.status === 'CAPTURED') &&
         <div className="payment-actions">
           {payment.status === 'AUTHORIZED' ? <>
@@ -138,15 +157,32 @@ function PaymentPanel({ details, notifications, close, onAction, onRefresh }: {
             <button className="secondary compact" onClick={() => onAction('cancel')}>Cancel authorization</button>
           </> : <button className="secondary compact" onClick={() => onAction('refund')}>Issue refund</button>}
         </div>}
-      <section className="panel-section">
-        <h3>Activity</h3>
+      <div className="detail-tabs" role="tablist" aria-label="Payment detail sections">
+        {detailTabs.map(({ name, icon: Icon }, index) => <button key={name} ref={element => { tabButtons.current[index] = element; }}
+          className="detail-tab" id={tabId + '-' + name} type="button" role="tab"
+          aria-selected={tab === name} aria-controls={tabId + '-content-' + name} tabIndex={tab === name ? 0 : -1}
+          onClick={() => setTab(name)}
+          onKeyDown={event => {
+            const positions: Record<string, number> = {
+              ArrowLeft: (index + detailTabs.length - 1) % detailTabs.length,
+              ArrowRight: (index + 1) % detailTabs.length, Home: 0, End: detailTabs.length - 1,
+            };
+            const next = positions[event.key];
+            if (next === undefined) return;
+            event.preventDefault();
+            setTab(detailTabs[next].name);
+            tabButtons.current[next]?.focus();
+          }}><Icon aria-hidden="true" size={16}/>{name}</button>)}
+      </div>
+      <section className="panel-section" id={tabId + '-content-Activity'} role="tabpanel"
+        aria-labelledby={tabId + '-Activity'} hidden={tab !== 'Activity'} tabIndex={0}>
         <ol className="timeline">
           {timeline.map(event => <li key={event.status}><span className="timeline-mark"><Check size={13}/></span>
             <strong>{labels[event.status]}</strong><time dateTime={event.at}>{formatDate(event.at)}</time></li>)}
         </ol>
       </section>
-      <section className="panel-section">
-        <h3>Ledger entries</h3>
+      <section className="panel-section" id={tabId + '-content-Ledger'} role="tabpanel"
+        aria-labelledby={tabId + '-Ledger'} hidden={tab !== 'Ledger'} tabIndex={0}>
         {ledger.length ? <div className="ledger-entries">
           {ledger.map(entry => <div className="posting" key={entry.journalKind + entry.side}>
             <span><strong>{readable(entry.account)}</strong><small>{readable(entry.journalKind)} · {readable(entry.side)}</small></span>
@@ -154,8 +190,8 @@ function PaymentPanel({ details, notifications, close, onAction, onRefresh }: {
           </div>)}
         </div> : <p className="muted">Entries appear after capture.</p>}
       </section>
-      <section className="panel-section">
-        <h3>Webhook deliveries</h3>
+      <section className="panel-section" id={tabId + '-content-Webhooks'} role="tabpanel"
+        aria-labelledby={tabId + '-Webhooks'} hidden={tab !== 'Webhooks'} tabIndex={0}>
         {notifications.length === 0 ? <p className="muted">No delivery events for this payment.</p> : <div className="ledger-entries">
           {notifications.map(notification => <div className="posting" key={notification.eventId}>
             <span><strong>{labels[notification.paymentStatus]}</strong>
@@ -275,8 +311,6 @@ function Dashboard() {
       (item.orderReference + ' ' + item.id).toLowerCase().includes(search.trim().toLowerCase());
   });
   const selectedDetails = details?.payment.id === selected ? details : undefined;
-  const pending = items.filter(item => item.status === 'CAPTURED');
-  const settled = items.filter(item => item.status === 'SETTLED');
 
   function changeView(next: View) {
     setView(next);
@@ -285,28 +319,41 @@ function Dashboard() {
     setSelected(undefined);
   }
 
+  const accountName = session.tokenParsed?.name;
+  const merchantName = (typeof accountName === 'string' && accountName.trim()) || 'Demo merchant';
+  const initials = merchantName.split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+
   return <div className="workspace">
-    <aside className="sidebar">
-      <Brand/>
-      <div className="merchant"><span className="avatar">{(session.tokenParsed?.preferred_username as string || 'M').slice(0, 1).toUpperCase()}</span>
-        <div><strong>{session.tokenParsed?.name as string || 'Demo merchant'}</strong><span>Merchant account</span></div>
+    <header className="workspace-topbar">
+      <div className="workspace-topbar-inner">
+        <Brand/>
+        <div className="workspace-account">
+          <div className="workspace-merchant"><span className="avatar" aria-hidden="true">{initials}</span>
+            <strong title={merchantName}>{merchantName}</strong>
+          </div>
+          <button type="button" className="signout" onClick={() => void signOut()}><LogOut size={17} aria-hidden="true"/>Sign out</button>
+        </div>
       </div>
-      <nav aria-label="Merchant workspace">
-        {navigation.map(({ title, icon: Icon }) =>
-          <button key={title} className={title === view ? 'nav-active' : ''} aria-current={title === view ? 'page' : undefined}
-            onClick={() => changeView(title)}><Icon size={18}/>{title}</button>)}
-      </nav>
-      <div className="sidebar-footer"><span className="sandbox"><span/> Sandbox</span><button className="signout" onClick={() => void signOut()}><LogOut size={17}/>Sign out</button></div>
-    </aside>
+    </header>
     <main>
-      <header className="page-header"><h1>{view}</h1><button className="primary" onClick={() => setCreating(true)}><Plus size={18}/> Create payment</button></header>
-      <section className="metrics" aria-label="Recent payment totals">
-        <article><CreditCard size={19}/><div><span>Recent payments</span><strong>{loading ? '—' : items.length}</strong></div></article>
-        <article><ReceiptText size={19}/><div><span>Pending settlement</span><strong>{loading ? '—' : money(pending.reduce((sum, item) => sum + item.amountPaise, 0))}</strong></div></article>
-        <article><Landmark size={19}/><div><span>Currently settled</span><strong>{loading ? '—' : money(settled.reduce((sum, item) => sum + item.amountPaise, 0))}</strong></div></article>
-      </section>
+      <header className="page-header">
+        <div>
+          <div className="heading-group"><h1>{view}</h1><span className="sandbox"><span/> Sandbox</span></div>
+          <p className="workspace-caption">{view === 'Payments' ? 'Track payments from authorization to settlement.'
+            : view === 'Settlements' ? 'See which captured payments are pending or settled.'
+              : 'Explore the ledger entries posted for each payment.'}</p>
+        </div>
+        <button className="primary create-payment" onClick={() => setCreating(true)}><Plus size={18}/> Create payment</button>
+      </header>
+      <nav className="workspace-nav" aria-label="Merchant workspace">
+        {navigation.map(({ title, icon: Icon }) =>
+          <button type="button" key={title} className={title === view ? 'nav-active' : ''} aria-current={title === view ? 'page' : undefined}
+            onClick={() => changeView(title)}><Icon size={18} aria-hidden="true"/>{title}</button>)}
+      </nav>
+      {view === 'Payments' && <DashboardOverview items={items} loading={loading} unavailable={loading || (!!error && !items.length)} money={money}/>}
       <div className={'content' + (selected ? ' has-panel' : '')}>
         <section className="list" aria-label={view + ' list'}>
+          <div className="list-heading"><h2>Recent {view === 'Payments' ? 'payments' : view === 'Settlements' ? 'settlements' : 'ledger activity'}</h2></div>
           <div className="table-toolbar">
             <label className="search"><Search size={17}/><input aria-label="Search payments" value={search}
               placeholder="Search order reference or payment ID" onChange={event => setSearch(event.target.value)}/></label>
@@ -355,23 +402,31 @@ function Dashboard() {
   </div>;
 }
 
-function App() {
+function MerchantArea() {
   const [account, setAccount] = useState<'checking' | 'signed-in' | 'signed-out' | 'failed'>('checking');
   useEffect(() => {
-    sessionReady.then(ready => setAccount(ready ? 'signed-in' : 'signed-out')).catch(() => setAccount('failed'));
+    document.title = 'TrackwayPay | Merchant dashboard';
+    initializeSession().then(ready => setAccount(ready ? 'signed-in' : 'signed-out')).catch(() => setAccount('failed'));
   }, []);
   if (account === 'signed-in') return <Dashboard/>;
   return <main className="login">
-    <section className="login-card">
+    <section className="login-card" aria-labelledby="merchant-title">
       <Brand/>
-      <h1>Merchant sign-in</h1>
+      <h1 id="merchant-title">Merchant sign-in</h1>
       <p>Manage sandbox payments, settlements and ledger entries.</p>
       {account === 'checking' ? <p role="status">Connecting to Keycloak…</p> :
         account === 'failed' ? <div className="notice" role="alert"><CircleHelp size={17}/> Sign-in is unavailable. Check Keycloak and reload.</div> :
         <button className="primary" onClick={() => void signIn().catch(() => setAccount('failed'))}>Sign in</button>}
-      <span className="sandbox"><span/> Sandbox</span>
     </section>
   </main>;
+}
+
+function App() {
+  const merchant = window.location.pathname.replace(/\/$/, '') === '/dashboard';
+  return <div className="site-shell" data-scene={merchant ? 'merchant' : 'landing'}>
+    <PageScene/>
+    {merchant ? <MerchantArea/> : <Landing/>}
+  </div>;
 }
 
 createRoot(document.getElementById('root')!).render(<App/>);
