@@ -1,0 +1,64 @@
+# Cloud sandbox on Northflank and Aiven
+
+This deployment uses two Northflank services. The first serves the React site and Spring Boot API and runs the existing Kafka settlement and webhook consumers in the same JVM. The second runs Keycloak. Local Compose and the separate-worker Linux deployment use their existing topology.
+
+Northflank documents a [Sandbox with two services and no card](https://northflank.com/pricing). Before creating services, check that the project offers an eligible 512 MiB app instance and an eligible 1 GiB Keycloak instance within the free allowance. [Keycloak's container guide](https://www.keycloak.org/server/containers#_specifying_different_memory_settings) gives approximately 750 MiB as a baseline to match its previous heap defaults.
+
+[Aiven Free](https://aiven.io/free-tier) provides one Kafka, one PostgreSQL, and one Valkey service per account. Use Free for all three. These services have capped resources and can be paused after extended inactivity.
+
+## Data services
+
+1. Create the Aiven PostgreSQL Free service and create separate `trackwaypay` and `keycloak` databases with separate database users. Grant each user ownership or migration rights on its respective database.
+2. Create the Aiven Kafka Free service. Add the topic `trackwaypay.payment-captured.v1` with up to two partitions and a replication factor supported by the cluster. Enable SASL over TLS. The hosted application uses an existing topic and leaves broker topic creation disabled.
+3. Create an Aiven Valkey Free service and use its TLS connection URL for Redis-compatible rate limiting.
+4. Mount the PostgreSQL CA certificate on both Northflank services at `/etc/trackwaypay/postgres-ca.pem`. Use this certificate from the JDBC URL with `sslmode=verify-full`. Set the Kafka CA separately in the app environment as PEM.
+
+## Northflank services
+
+Create the combined services from the deployment branch of `sakkutify/trackwaypay`. Each exposes a public HTTPS port backed by container port `8080`. Use the generated HTTPS origins to configure both services.
+
+| Service | Dockerfile | Build context | Health check |
+|---|---|---|---|
+| `trackwaypay-app` | `/Dockerfile.cloud` | `/` | `GET /healthz` |
+| `trackwaypay-auth` | `/infra/hosted/Dockerfile` | `/infra/hosted` | TCP on port `8080` |
+
+Set the app build argument `VITE_KEYCLOAK_URL` to the auth HTTPS origin. The origin needs no trailing slash. This value is public and included in the React build.
+
+| App runtime variable | Value |
+|---|---|
+| `TRACKWAYPAY_DB_URL` | JDBC URL for the app database, including `sslmode=verify-full&sslrootcert=/etc/trackwaypay/postgres-ca.pem` |
+| `TRACKWAYPAY_DB_USER`, `TRACKWAYPAY_DB_PASSWORD` | App database credentials |
+| `TRACKWAYPAY_KAFKA_BOOTSTRAP` | Aiven SASL endpoint in `host:port` form |
+| `TRACKWAYPAY_KAFKA_JAAS` | Client JAAS configuration with SASL username and password |
+| `TRACKWAYPAY_KAFKA_CA` | Kafka broker CA in PEM format |
+| `TRACKWAYPAY_KAFKA_SASL_MECHANISM` | Match the configured broker mechanism. Defaults to `SCRAM-SHA-256`. |
+| `TRACKWAYPAY_REDIS_URL` | Valkey `rediss://` URL |
+| `TRACKWAYPAY_OIDC_ISSUER` | Auth HTTPS origin followed by `/realms/trackwaypay` |
+| `TRACKWAYPAY_WEBHOOKS_SECRET` | Random signing secret shared by the in-process sender and receiver |
+
+The JAAS format for SCRAM is `org.apache.kafka.common.security.scram.ScramLoginModule required username="USERNAME" password="PASSWORD";`. Store provider secrets in the service runtime environment.
+
+| Auth runtime variable | Value |
+|---|---|
+| `KC_HOSTNAME` | Auth HTTPS origin |
+| `KC_DB_URL` | JDBC URL for the Keycloak database, with the same CA verification flags |
+| `KC_DB_USERNAME`, `KC_DB_PASSWORD` | Keycloak database credentials |
+| `TRACKWAYPAY_PUBLIC_ORIGIN` | App HTTPS origin, without a trailing slash |
+| `TRACKWAYPAY_MERCHANT_PASSWORD` | Random initial password for the sandbox merchant |
+
+Start Keycloak with both origins configured before serving the React application. The hosted realm creates `demo-merchant` on its first import. Apply a public port path policy for the auth service allowing `/realms/trackwaypay/*` and `/resources/*`, with admin and master realm routes kept private. Refer to the [Keycloak reverse proxy recommendations](https://www.keycloak.org/server/reverseproxy#_exposed_path_recommendations).
+
+## Render Free alternative
+
+The same Dockerfiles can be built as Render Docker web services from the deployment branch. Use the free plan on both services and review its [runtime and usage limits](https://render.com/docs/free). The app honors Render's `PORT` environment variable. Set auth service `PORT=8080` to match Keycloak's listener. Put the app and auth service in the same region.
+
+Render mounts secret files under `/etc/secrets`. If the PostgreSQL CA is uploaded as `postgres-ca.pem`, use `sslrootcert=/etc/secrets/postgres-ca.pem` in both JDBC URLs. Configure the exact public app and auth origins from Render before testing sign-in.
+
+The Keycloak image defaults to a heap ceiling for a 1 GiB target. For a Free Render instance with 512 MiB, test a smaller `JAVA_OPTS_KC_HEAP` such as `-Xms64m -Xmx176m` and confirm cold startup and login under the instance memory cap. Budget for cold starts on both web services. Settlement and webhook processing run while the app instance is awake.
+
+## Verify
+
+1. Open the public landing page and `/dashboard` in a fresh browser session.
+2. Confirm that an unauthenticated request to `/api/payments` is rejected and that the redirect URI uses the public app origin and `/dashboard`.
+3. Sign in as the demo merchant, authorize a sandbox payment and capture it. Confirm the state moves to settled and the ledger and signed webhook receipt update.
+4. Retry capture with the original idempotency key and confirm the same result.

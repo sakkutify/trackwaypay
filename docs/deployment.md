@@ -25,6 +25,31 @@ Run containers on a Linux host or a platform that supports long-running API and 
 
 Local Compose uses loopback-exposed infrastructure, a single Kafka broker, development Keycloak and local demo credentials. Keep these settings for local testing. For a hosted sandbox, provision private services and update the environment and reverse proxy for the chosen host.
 
+## Deploy on an existing Linux Docker host
+
+The hosted Compose overlay assumes one Linux host, a recent Docker Compose supporting `!override` (2.24.4 or later), and two DNS names pointing to the host. The dashboard uses one name and Keycloak the other. Caddy binds ports 80 and 443 and provisions HTTPS. Confirm the ports are available if the host already has a proxy.
+
+Copy [the environment example](../infra/hosted/deploy.env.example) to a private file outside the checkout, such as `/etc/trackwaypay/hosted.env`, and restrict it to the deploy user. Set both hostnames and generate separate random values for the application database, Keycloak database, webhook signing secret, and sandbox merchant password. The optional bootstrap administrator is for private Keycloak administration from the host.
+
+Run from the release checkout. Use the same project name and environment file for updates so the hosted volumes are reused.
+
+```sh
+docker compose --env-file /etc/trackwaypay/hosted.env \
+  -p trackwaypay-hosted -f compose.yaml -f compose.hosted.yaml --profile app config --quiet
+docker compose --env-file /etc/trackwaypay/hosted.env \
+  -p trackwaypay-hosted -f compose.yaml -f compose.hosted.yaml --profile app up -d --build --wait
+```
+
+The overlay publishes only Caddy. Keycloak uses a separate persistent PostgreSQL database and imports the hosted realm with exact dashboard callback URLs. The API fetches signing keys from the public HTTPS auth URL, so that hostname must also be reachable from the containers. The realm seeds `demo-merchant` on first startup. Change an existing merchant's password through Keycloak administration. The startup realm import leaves existing realm data in place.
+
+Run the read-only HTTPS smoke check after DNS and certificates are ready.
+
+```sh
+node scripts/check-hosted.mjs https://pay.example.com https://auth.example.com
+```
+
+Complete the [release verification](#release-verification) with the hosted demo merchant. Keep the external env file and project volumes when releasing a new version. Jenkins can invoke the same Compose commands from a separate deploy job once its agent has access to the release checkout and host. The test job uses a separate Compose project and cleans up its test volumes.
+
 ## Release verification
 
 1. Push to the GitHub repository and confirm that both CI jobs pass.

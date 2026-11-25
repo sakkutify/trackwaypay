@@ -1,0 +1,31 @@
+server:
+  address: 0.0.0.0
+  port: ${PORT:${TRACKWAYPAY_PORT:8080}}
+  forward-headers-strategy: none
+  tomcat:
+    threads:
+      max: 24
+      min-spare: 2
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 0
+  data:
+    redis:
+      url: ${TRACKWAYPAY_REDIS_URL}
+  kafka:
+    properties:
+      "[security.protocol]": SASL_SSL
+      "[sasl.mechanism]": ${TRACKWAYPAY_KAFKA_SASL_MECHANISM:SCRAM-SHA-256}
+      "[sasl.jaas.config]": ${TRACKWAYPAY_KAFKA_JAAS}
+      "[ssl.truststore.type]": PEM
+      "[ssl.truststore.certificates]": ${TRACKWAYPAY_KAFKA_CA}
+trackwaypay:
+  settlement:
+    enabled: true
+    create-topic: false
+    poll-ms: 3000
+  webhooks:
+    url: http://127.0.0.1:${server.port}/api/demo-store/webhooks
+    poll-ms: 3000

@@ -1,0 +1,25 @@
+FROM node:24-alpine AS frontend
+WORKDIR /app
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
+COPY frontend/src ./src
+ARG VITE_KEYCLOAK_URL
+RUN test -n "$VITE_KEYCLOAK_URL" && npm run build
+
+FROM maven:3.9-eclipse-temurin-21 AS build
+WORKDIR /build
+COPY pom.xml ./
+RUN mvn -B -ntp -DskipTests dependency:go-offline
+COPY src ./src
+COPY --from=frontend /app/dist/ ./src/main/resources/static/
+RUN mvn -B -ntp -Dmaven.test.skip=true package
+
+FROM eclipse-temurin:21-jre
+WORKDIR /app
+COPY --from=build /build/target/trackwaypay-0.1.0-SNAPSHOT.jar /app/trackwaypay.jar
+ENV SPRING_PROFILES_ACTIVE=cloud-demo
+ENV JAVA_TOOL_OPTIONS="-Xms64m -Xmx220m -XX:ActiveProcessorCount=2 -XX:+ExitOnOutOfMemoryError"
+USER 10001:10001
+EXPOSE 8080
+ENTRYPOINT ["java", "-jar", "/app/trackwaypay.jar"]
