@@ -52,6 +52,8 @@ Start Keycloak with both origins configured before serving the React application
 
 The same Dockerfiles can be built as Render Docker web services from the deployment branch. Use the free plan on both services and review its [runtime and usage limits](https://render.com/docs/free). The app honors Render's `PORT` environment variable. Set auth service `PORT=8080` to match Keycloak's listener. Put the app and auth service in the same region.
 
+When using Render Free Key Value, place it in the same region as the app. Set `TRACKWAYPAY_REDIS_URL` to its internal Redis URL and leave public access disabled. Aiven Valkey is only needed if Render Key Value is not used.
+
 Render mounts secret files under `/etc/secrets`. If the PostgreSQL CA is uploaded as `postgres-ca.pem`, use `sslrootcert=/etc/secrets/postgres-ca.pem` in both JDBC URLs. Configure the exact public app and auth origins from Render before testing sign-in.
 
 The Keycloak image defaults to a heap ceiling for a 1 GiB target. For a Free Render instance with 512 MiB, test a smaller `JAVA_OPTS_KC_HEAP` such as `-Xms64m -Xmx176m` and confirm cold startup and login under the instance memory cap. Budget for cold starts on both web services. Settlement and webhook processing run while the app instance is awake.
