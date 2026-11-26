@@ -94,3 +94,4 @@
       linear-gradient(90deg, var(--scene-center), var(--scene-edge)),
       linear-gradient(0deg, var(--scene-bottom), transparent 38%);
   }
+}
