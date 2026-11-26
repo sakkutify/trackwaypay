@@ -1,0 +1,279 @@
+:root {
+  color-scheme: dark;
+  --tw-background: #101713;
+  --tw-surface: #18221c;
+  --tw-field: #121b15;
+  --tw-ink: #f2f8ef;
+  --tw-muted: #afc1b4;
+  --tw-border: #35473b;
+  --tw-lime: #ccf590;
+  --tw-button-ink: #172513;
+}
+
+.login-pf {
+  min-height: 100%;
+  background: var(--tw-background);
+}
+
+#keycloak-bg {
+  margin: 0;
+  color: var(--tw-ink);
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background:
+    radial-gradient(ellipse at 12% 15%, #293c2b 0, transparent 56%),
+    radial-gradient(ellipse at 90% 85%, #1c2b20 0, transparent 55%),
+    var(--tw-background);
+  --pf-v5-global--Color--100: var(--tw-ink);
+  --pf-v5-global--Color--200: var(--tw-muted);
+  --pf-v5-global--link--Color: var(--tw-lime);
+}
+
+#keycloak-bg .pf-v5-c-login {
+  display: grid;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: 36px 20px;
+  place-items: center;
+  background: none;
+}
+
+#keycloak-bg .pf-v5-c-login__container {
+  display: grid;
+  width: min(100%, 940px);
+  grid-template: "brand main" minmax(520px, auto) / minmax(0, .94fr) minmax(0, 1.06fr);
+  gap: 0;
+  border: 1px solid var(--tw-border);
+  border-radius: 28px;
+  background: var(--tw-surface);
+  box-shadow: 0 28px 90px #060c0899;
+}
+
+#kc-header {
+  position: relative;
+  isolation: isolate;
+  grid-area: brand;
+  display: flex;
+  align-items: flex-start;
+  margin: 0;
+  padding: 44px;
+  overflow: hidden;
+  border-radius: 27px 0 0 27px;
+  border-inline-end: 1px solid #b0dba52b;
+  background:
+    linear-gradient(155deg, #38543a 0, #253c2b 48%, #19291f 94%);
+}
+
+#kc-header::before {
+  position: absolute;
+  z-index: -2;
+  inset: 0;
+  content: "";
+  background:
+    repeating-radial-gradient(ellipse at 30% 100%, transparent 0 41px, #c9f4b22a 42px 43px),
+    linear-gradient(15deg, #98b37726, transparent 70%);
+  mask-image: linear-gradient(transparent 6%, black 73%);
+}
+
+#kc-header::after {
+  position: absolute;
+  z-index: -1;
+  inset-inline-start: 16%;
+  inset-block-end: 17%;
+  width: 68%;
+  aspect-ratio: 1.64;
+  content: "";
+  border: 1px solid #d6f6b96b;
+  border-radius: 18px;
+  background:
+    radial-gradient(circle at 16% 23%, #e1ffb7 0 4px, transparent 5px),
+    radial-gradient(circle at 22% 23%, #e1ffb77a 0 4px, transparent 5px),
+    linear-gradient(135deg, #a5ce8166, #6ea77735 60%, #284b328c);
+  box-shadow: 0 26px 50px #0a160d90, inset 0 1px #e0f8c144;
+  transform: rotate(-13deg);
+}
+
+#kc-header-wrapper.pf-v5-c-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  color: var(--tw-ink);
+  font-size: 1.2rem;
+  font-weight: 760;
+  line-height: 1.2;
+  letter-spacing: -.035em;
+  text-transform: none;
+}
+
+#kc-header-wrapper::before {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--tw-button-ink);
+  background: var(--tw-lime);
+  font: 700 1.35rem/1 system-ui, sans-serif;
+  content: "\21C5";
+}
+
+#keycloak-bg .pf-v5-c-login__main {
+  grid-area: main;
+  align-self: center;
+  width: 100%;
+  min-width: 0;
+  padding: 60px clamp(36px, 5.8vw, 76px);
+  border: 0;
+  border-radius: 0 27px 27px 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#keycloak-bg .pf-v5-c-login__main-header,
+#keycloak-bg .pf-v5-c-login__main-body,
+#keycloak-bg .pf-v5-c-login__main-footer {
+  padding: 0;
+  background: transparent;
+}
+
+#keycloak-bg .pf-v5-c-login__main-header {
+  margin-bottom: 32px;
+}
+
+#kc-page-title {
+  margin: 0;
+  color: var(--tw-ink);
+  font-family: inherit;
+  font-size: clamp(1.65rem, 3.2vw, 2.2rem);
+  font-weight: 740;
+  letter-spacing: -.05em;
+  line-height: 1.14;
+}
+
+#keycloak-bg .pf-v5-c-form {
+  row-gap: 20px;
+}
+
+#keycloak-bg .pf-v5-c-form__label-text {
+  color: var(--tw-ink);
+  font-size: .9rem;
+  font-weight: 610;
+}
+
+#keycloak-bg .pf-v5-c-form-control {
+  min-height: 48px;
+  align-items: center;
+  border: 1px solid var(--tw-border);
+  border-radius: 10px;
+  background: var(--tw-field);
+  --pf-v5-c-form-control--Color: var(--tw-ink);
+  --pf-v5-c-form-control--PaddingLeft: 14px;
+  --pf-v5-c-form-control--PaddingRight: 14px;
+}
+
+#keycloak-bg .pf-v5-c-form-control::before,
+#keycloak-bg .pf-v5-c-form-control::after {
+  border: 0;
+}
+
+#keycloak-bg .pf-v5-c-form-control:focus-within {
+  outline: 2px solid var(--tw-lime);
+  outline-offset: 2px;
+}
+
+#keycloak-bg .pf-v5-c-form-control.pf-m-error {
+  border-color: #df8c9d;
+}
+
+#keycloak-bg .pf-v5-c-form-control input {
+  color: var(--tw-ink);
+  font: inherit;
+}
+
+#keycloak-bg .pf-v5-c-input-group {
+  align-items: stretch;
+  gap: 6px;
+}
+
+#keycloak-bg .pf-v5-c-button.pf-m-control {
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--tw-border);
+  border-radius: 10px;
+  color: var(--tw-muted);
+  background: var(--tw-field);
+}
+
+#keycloak-bg .pf-v5-c-button.pf-m-control::after,
+#keycloak-bg .pf-v5-c-button.pf-m-primary::after {
+  border: 0;
+}
+
+#keycloak-bg .pf-v5-c-button.pf-m-control:hover {
+  color: var(--tw-ink);
+  background: #243629;
+}
+
+#keycloak-bg .pf-v5-c-button.pf-m-primary {
+  min-height: 49px;
+  border-radius: 10px;
+  color: var(--tw-button-ink);
+  background: var(--tw-lime);
+  font-family: inherit;
+  font-weight: 760;
+}
+
+#keycloak-bg .pf-v5-c-button.pf-m-primary:hover:not(:disabled) {
+  background: #dcffa9;
+}
+
+#keycloak-bg .pf-v5-c-button:focus-visible,
+#keycloak-bg a:focus-visible {
+  outline: 2px solid var(--tw-lime);
+  outline-offset: 3px;
+}
+
+#keycloak-bg .kc-feedback-text {
+  color: #ffc1c9;
+}
+
+#keycloak-bg .pf-v5-c-alert__title.kc-feedback-text {
+  color: inherit;
+}
+
+@media (max-width: 720px) {
+  #keycloak-bg .pf-v5-c-login {
+    padding: 22px 16px;
+  }
+
+  #keycloak-bg .pf-v5-c-login__container {
+    width: min(100%, 460px);
+    grid-template: "brand" auto "main" auto / minmax(0, 1fr);
+    border-radius: 20px;
+  }
+
+  #kc-header {
+    padding: 22px 25px;
+    border-inline-end: 0;
+    border-bottom: 1px solid #b0dba52b;
+    border-radius: 19px 19px 0 0;
+  }
+
+  #kc-header::before {
+    mask-image: linear-gradient(90deg, transparent 20%, black);
+  }
+
+  #kc-header::after {
+    display: none;
+  }
+
+  #keycloak-bg .pf-v5-c-login__main {
+    padding: 36px clamp(20px, 6vw, 36px);
+    border-radius: 0 0 19px 19px;
+  }
+
+  #keycloak-bg .pf-v5-c-login__main-header {
+    margin-bottom: 24px;
+  }
+}

@@ -2,6 +2,7 @@
   "realm": "trackwaypay",
   "enabled": true,
   "sslRequired": "all",
+  "loginTheme": "trackwaypay",
   "registrationAllowed": false,
   "bruteForceProtected": true,
   "clients": [
@@ -39,9 +40,10 @@
   ],
   "users": [
     {
-      "username": "demo-merchant",
+      "username": "sakkutify",
       "firstName": "Demo",
       "lastName": "Merchant",
+      "email": "demo-merchant@example.com",
       "enabled": true,
       "credentials": [
         {
