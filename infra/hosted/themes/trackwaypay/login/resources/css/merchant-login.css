@@ -40,6 +40,7 @@
 #keycloak-bg .pf-v5-c-login__container {
   display: grid;
   width: min(100%, 940px);
+  padding: 0;
   grid-template: "brand main" minmax(520px, auto) / minmax(0, .94fr) minmax(0, 1.06fr);
   gap: 0;
   border: 1px solid var(--tw-border);
@@ -123,7 +124,7 @@
   align-self: center;
   width: 100%;
   min-width: 0;
-  padding: 60px clamp(36px, 5.8vw, 76px);
+  padding: 60px clamp(32px, 4.6vw, 66px);
   border: 0;
   border-radius: 0 27px 27px 0;
   background: transparent;
@@ -139,6 +140,7 @@
 
 #keycloak-bg .pf-v5-c-login__main-header {
   margin-bottom: 32px;
+  border-top: 0;
 }
 
 #kc-page-title {
@@ -189,6 +191,10 @@
 #keycloak-bg .pf-v5-c-form-control input {
   color: var(--tw-ink);
   font: inherit;
+}
+
+#keycloak-bg .pf-v5-c-form-control input:focus {
+  outline: none;
 }
 
 #keycloak-bg .pf-v5-c-input-group {
