@@ -3,6 +3,7 @@ package io.github.sakkutify.trackwaypay;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -22,6 +23,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -29,6 +31,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -37,16 +41,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @EnabledIfEnvironmentVariable(named = "TRACKWAYPAY_DB_URL", matches = "jdbc:postgresql:.*")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "trackwaypay.settlement.enabled=false"
+        "trackwaypay.settlement.enabled=false",
+        "trackwaypay.whatsapp.test-recipients=+919876543210"
 })
 @Import({PaymentApiTest.TestTokens.class, DemoLinkApiTest.ProviderConfig.class})
 class DemoLinkApiTest {
     private static final String API = "/api/demo-orders";
     private static final String HOOK = "/api/razorpay/test-webhook";
     private static final String WEBHOOK_SECRET = "demo-razorpay-webhook-secret-test-only";
+    private static final String WA_MOBILE = "+919876543210";
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final ProviderStub PROVIDER = new ProviderStub();
 
+    @Autowired private JdbcClient jdbc;
+    @Autowired private PlatformTransactionManager transactions;
     @LocalServerPort private int port;
     private final HttpClient http = HttpClient.newHttpClient();
     private final String merchant = PaymentApiTest.token(UUID.randomUUID());
@@ -55,11 +63,11 @@ class DemoLinkApiTest {
     static class ProviderConfig {
         @Bean
         @Primary
-        RazorpayTestGateway testGateway(ObjectMapper json) {
-            return new RazorpayTestGateway(json, PROVIDER.url(), "rzp_test_Fixture", "fake-secret", WEBHOOK_SECRET);
+        RazorpayGateway testGateway(ObjectMapper json) {
+            return new RazorpayGateway(json, PROVIDER.url(), "rzp_test_Fixture", "fake-secret", WEBHOOK_SECRET);
         }
 
-        @Bean
+            @Bean
         @Primary
         MerchantRateLimiter demoOrderLimiter(StringRedisTemplate redis) {
             return new MerchantRateLimiter(redis, 60, Duration.ofMinutes(1)) {
@@ -75,7 +83,7 @@ class DemoLinkApiTest {
 
     @Test
     void rejectsLiveCredentials() {
-        assertThatThrownBy(() -> new RazorpayTestGateway(JSON, PROVIDER.url(), "rzp_live_Danger",
+        assertThatThrownBy(() -> new RazorpayGateway(JSON, PROVIDER.url(), "rzp_live_Danger",
                 "secret", WEBHOOK_SECRET)).isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -173,6 +181,62 @@ class DemoLinkApiTest {
         assertThat(confirmed.path("ledger").size()).isEqualTo(2);
     }
 
+    @Test
+    void createsAPrefilledChatForAConsentingTestRecipient() throws Exception {
+        String key = UUID.randomUUID().toString();
+        String reference = "ORD-124 & Co";
+        call("POST", API, merchant, key, whatsappOrder(reference, WA_MOBILE, "Asha", false), 400);
+        call("POST", API, merchant, key, whatsappOrder(reference, "+919876543211", "Asha", true), 403);
+        call("POST", API, merchant, key, whatsappOrder(reference, "not-a-number", "Asha", true), 400);
+
+        String body = whatsappOrder(reference, WA_MOBILE, "Asha", true);
+        var result = call("POST", API, merchant, key, body, 201);
+        String path = API + "/" + result.path("order").path("id").asText();
+        var share = URI.create(result.path("whatsappShareUrl").asText());
+        assertThat(share.getHost()).isEqualTo("wa.me");
+        assertThat(share.getPath()).isEqualTo("/919876543210");
+        assertThat(message(share)).startsWith("Hello Asha,").contains(reference, "₹249.99",
+                result.path("order").path("checkoutUrl").asText()).doesNotContain("Demo Payment", "Test Mode");
+        assertThat(call("POST", API, merchant, key, body, 201).path("whatsappShareUrl"))
+                .isEqualTo(result.path("whatsappShareUrl"));
+        assertThat(call("GET", path, merchant, null, null, 200).path("whatsappShareUrl").isNull()).isTrue();
+    }
+
+    @Test
+    void liveOrdersKeepTheSameWhatsAppWordingAndAreIsolatedFromTestOrders() {
+        UUID merchantId = UUID.randomUUID();
+        String reference = "WA-" + merchantId.toString().substring(0, 8);
+        UUID key = UUID.randomUUID();
+        var testGateway = new RazorpayGateway(JSON, PROVIDER.url(), "rzp_test_Fixture", "fake-secret", WEBHOOK_SECRET);
+        var testOrders = new DemoLinkOrders(jdbc, transactions, testGateway);
+        var testWhatsapp = new PaymentLinkWhatsApp(testGateway, WA_MOBILE);
+        var testOrder = testOrders.create(merchantId, key, reference, 24999,
+                testWhatsapp.validate(new PaymentLinkWhatsApp.Request(WA_MOBILE, null, true)));
+
+        var liveGateway = new RazorpayGateway(JSON, PROVIDER.url(), RazorpayGateway.Mode.LIVE, "rzp_live_Fixture",
+                "fake-secret", WEBHOOK_SECRET, merchantId.toString());
+        var liveOrders = new DemoLinkOrders(jdbc, transactions, liveGateway);
+        var liveWhatsapp = new PaymentLinkWhatsApp(liveGateway, "");
+        var liveOrder = liveOrders.create(merchantId, key, reference, 24999,
+                liveWhatsapp.validate(new PaymentLinkWhatsApp.Request("+919876543211", "", true)));
+        assertThat(liveOrder.order().id()).isNotEqualTo(testOrder.order().id());
+        assertThat(liveOrders.list(merchantId)).containsExactly(liveOrder.order());
+        assertThat(testOrders.list(merchantId)).containsExactly(testOrder.order());
+        assertThatThrownBy(() -> liveOrders.list(UUID.randomUUID())).hasMessageContaining("not authorized");
+        String testMessage = message(URI.create(testOrder.whatsappShareUrl())).replace(testOrder.order().checkoutUrl(), "<link>");
+        String liveMessage = message(URI.create(liveOrder.whatsappShareUrl())).replace(liveOrder.order().checkoutUrl(), "<link>");
+        assertThat(liveMessage).isEqualTo(testMessage).startsWith("Hello there,");
+    }
+
+    private static String message(URI share) {
+        return URLDecoder.decode(share.getRawQuery().substring("text=".length()), StandardCharsets.UTF_8);
+    }
+
+    private static String whatsappOrder(String reference, String mobile, String name, boolean consent) {
+        return JSON.writeValueAsString(Map.of("orderReference", reference, "amountPaise", 24999,
+                "whatsapp", Map.of("mobile", mobile, "customerName", name, "consent", consent)));
+    }
+
     private JsonNode assertState(String path, String state) throws Exception {
         JsonNode detail = call("GET", path, merchant, null, null, 200);
         assertThat(detail.path("order").path("state").asText()).isEqualTo(state);
@@ -261,7 +325,10 @@ class DemoLinkApiTest {
                     String ref = input.path("reference_id").asText();
                     Link link = new Link(ref, ref.substring(3, 17), input.path("amount").asLong(),
                             input.path("description").asText().endsWith("sandbox-refund-rejected"));
-                    if (input.path("accept_partial").asBoolean() || !input.path("description").asText().contains("Test Mode")
+                    String testAuth = "Basic " + java.util.Base64.getEncoder().encodeToString(
+                            "rzp_test_Fixture:fake-secret".getBytes(StandardCharsets.UTF_8));
+                    boolean isTest = testAuth.equals(request.getRequestHeaders().getFirst("Authorization"));
+                    if (input.path("accept_partial").asBoolean() || input.path("description").asText().contains("Test Mode") != isTest
                             || input.path("notify").path("sms").asBoolean()) {
                         reply(request, 400, Map.of("error", "Unexpected link configuration"));
                         return;

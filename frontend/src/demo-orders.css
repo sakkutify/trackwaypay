@@ -39,3 +39,12 @@
   .demo-order-grid:has(.demo-order-details), .demo-order-form { grid-template-columns: minmax(0, 1fr); }
   .demo-order-details { padding: 16px; }
 }
+
+.demo-whatsapp-form {
+  grid-column: 1 / -1; display: grid; gap: 12px; min-width: 0;
+  border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin: 0;
+}
+.demo-whatsapp-form legend { padding: 0 5px; }
+.demo-order-form .demo-whatsapp-check { display: flex; align-items: start; gap: 8px; }
+.demo-order-form .demo-whatsapp-check input { width: auto; min-height: 0; margin: 3px 0 0; flex: none; }
+.demo-whatsapp-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }

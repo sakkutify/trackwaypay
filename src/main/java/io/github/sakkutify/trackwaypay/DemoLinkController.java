@@ -28,24 +28,28 @@ import tools.jackson.databind.ObjectMapper;
 class DemoLinkController {
     private static final int MAX_WEBHOOK_BYTES = 64 * 1024;
     private final DemoLinkOrders orders;
-    private final RazorpayTestGateway gateway;
+    private final RazorpayGateway gateway;
     private final MerchantRateLimiter limiter;
+    private final PaymentLinkWhatsApp whatsapp;
     private final ObjectMapper json;
 
-    DemoLinkController(DemoLinkOrders orders, RazorpayTestGateway gateway, MerchantRateLimiter limiter,
-                       ObjectMapper json) {
+    DemoLinkController(DemoLinkOrders orders, RazorpayGateway gateway, MerchantRateLimiter limiter,
+                       ObjectMapper json, PaymentLinkWhatsApp whatsapp) {
         this.orders = orders;
         this.gateway = gateway;
         this.limiter = limiter;
         this.json = json;
+        this.whatsapp = whatsapp;
     }
 
-    record CreateOrder(String orderReference, long amountPaise) {}
-    record Workspace(boolean enabled, List<DemoLinkOrders.Summary> orders) {}
+    record CreateOrder(String orderReference, long amountPaise, PaymentLinkWhatsApp.Request whatsapp) {}
+    record Workspace(boolean enabled, RazorpayGateway.Mode mode, boolean whatsappAvailable,
+                     List<DemoLinkOrders.Summary> orders) {}
 
     @GetMapping("/api/demo-orders")
     Workspace list(@AuthenticationPrincipal Jwt jwt) {
-        return new Workspace(gateway.enabled(), orders.list(PaymentController.merchantId(jwt)));
+        return new Workspace(gateway.enabled(), gateway.mode(), whatsapp.available(),
+                orders.list(PaymentController.merchantId(jwt)));
     }
 
     @GetMapping("/api/demo-orders/{id}")
@@ -57,7 +61,7 @@ class DemoLinkController {
     @ResponseStatus(HttpStatus.CREATED)
     DemoLinkOrders.Details create(@AuthenticationPrincipal Jwt jwt, @RequestHeader("Idempotency-Key") UUID key,
                                  @RequestBody CreateOrder input) {
-        return orders.create(reserve(jwt), key, input.orderReference(), input.amountPaise());
+        return orders.create(reserve(jwt), key, input.orderReference(), input.amountPaise(), whatsapp.validate(input.whatsapp()));
     }
 
     @PostMapping("/api/demo-orders/{id}/sync")
@@ -80,10 +84,12 @@ class DemoLinkController {
         return orders.simulateSettlement(reserve(jwt), id);
     }
 
-    @PostMapping(path = "/api/razorpay/test-webhook", consumes = "application/json")
+    @PostMapping(path = {"/api/razorpay/test-webhook", "/api/razorpay/live-webhook"}, consumes = "application/json")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void webhook(@RequestHeader("X-Razorpay-Signature") String signature,
                  @RequestHeader("X-Razorpay-Event-Id") String eventId, HttpServletRequest request) throws IOException {
+        String expectedPath = gateway.testMode() ? "/api/razorpay/test-webhook" : "/api/razorpay/live-webhook";
+        if (!request.getServletPath().equals(expectedPath)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         gateway.requireEnabled();
         if (!signature.matches("[0-9a-f]{64}") || !eventId.matches("[A-Za-z0-9_-]{1,128}")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid Razorpay webhook headers");
@@ -109,6 +115,7 @@ class DemoLinkController {
 
     private UUID reserve(Jwt jwt) {
         UUID merchant = PaymentController.merchantId(jwt);
+        gateway.requireMerchant(merchant);
         limiter.reserve(merchant);
         return merchant;
     }

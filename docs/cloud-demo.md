@@ -67,10 +67,10 @@ The Keycloak image defaults to a heap ceiling for a 1 GiB target. For a Free Ren
 
 ## Razorpay Test Mode orders
 
-The merchant dashboard includes Demo Orders. These orders use Razorpay-hosted Test Mode Payment Links.
+The merchant dashboard includes Payment Links. The default deployment uses Razorpay-hosted Test Mode links.
 The existing sandbox Payments, Settlements and Ledger views continue to use the simulator.
 
-Set all three variables on the app service to enable Demo Orders:
+Set all three variables on the app service to enable Razorpay Test Mode:
 
 | Variable | Value |
 | --- | --- |
@@ -78,8 +78,8 @@ Set all three variables on the app service to enable Demo Orders:
 | TRACKWAYPAY_RAZORPAY_TEST_KEY_SECRET | The matching Test API key secret |
 | TRACKWAYPAY_RAZORPAY_TEST_WEBHOOK_SECRET | An independent random secret of at least 32 characters |
 
-The app rejects a live key at startup. When all three variables are unset, Demo Orders remains readable
-and provider actions are disabled. Share on WhatsApp opens a prefilled message and leaves Send to the merchant.
+Test Mode accepts only Test Mode credentials. When all three variables are unset, existing orders remain
+readable and provider actions are disabled.
 
 In the Razorpay Payments dashboard, switch to Test Mode and add a webhook for the public app origin followed
 by /api/razorpay/test-webhook. Use the same webhook secret configured on the app service. Subscribe to
@@ -94,3 +94,28 @@ simulation. It does not initiate any bank movement.
 
 [Razorpay payment-link events](https://razorpay.com/docs/webhooks/payment-links) ·
 [Razorpay webhook validation](https://razorpay.com/docs/webhooks/validate-test)
+
+## Share a payment link on WhatsApp
+
+In **Payment Links**, enter the order reference, amount and the consenting customer's international mobile
+number. The customer name is optional. After Razorpay creates the link, click **Open WhatsApp** and press
+**Send** in WhatsApp. The draft contains the order reference, amount and Razorpay payment link.
+It uses the same wording in Test Mode and Live Mode.
+
+For Test Mode, configure `TRACKWAYPAY_WHATSAPP_TEST_RECIPIENTS` on the app service as a comma-separated
+list of E.164 numbers for testers who know that they are testing and have agreed to receive links.
+With an empty list, the Test Mode form can still create links. The regular WhatsApp app or WhatsApp Web
+handles the message. The order stores no phone number or name from the sharing form.
+
+[WhatsApp Click to Chat help](https://faq.whatsapp.com/5913398998672934/?locale=en_US)
+
+## Razorpay Live Mode
+
+Use a separate app installation with private merchant authentication.
+Set `TRACKWAYPAY_RAZORPAY_MODE=LIVE`, `TRACKWAYPAY_RAZORPAY_LIVE_KEY_ID` (beginning with `rzp_live_`),
+`TRACKWAYPAY_RAZORPAY_LIVE_KEY_SECRET`, `TRACKWAYPAY_RAZORPAY_LIVE_WEBHOOK_SECRET` (at least 32 characters)
+and `TRACKWAYPAY_RAZORPAY_LIVE_MERCHANTS` (comma-separated merchant UUIDs from the trusted JWT claim).
+Register Razorpay's Live Mode webhook at `/api/razorpay/live-webhook` for the events listed above.
+Payment links are scoped by environment. Only the listed merchants can
+access Live Mode payment links. Live payment links support provider refunds and exclude test simulations.
+The other dashboard tabs still show the existing TrackwayPay simulator.
