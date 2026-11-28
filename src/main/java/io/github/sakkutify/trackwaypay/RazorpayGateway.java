@@ -9,6 +9,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,10 +24,12 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @Component
-final class RazorpayTestGateway {
+final class RazorpayGateway {
+    enum Mode { TEST, LIVE }
+
     static final class RefundRejected extends ResponseStatusException {
         RefundRejected() {
-            super(HttpStatus.BAD_REQUEST, "Razorpay rejected the test refund");
+            super(HttpStatus.BAD_REQUEST, "Razorpay rejected the refund");
         }
     }
 
@@ -33,31 +38,65 @@ final class RazorpayTestGateway {
     private final URI base;
     private final String authorization;
     private final String webhookSecret;
+    private final Mode mode;
+    private final Set<UUID> liveMerchants;
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(4))
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
     @Autowired
-    RazorpayTestGateway(ObjectMapper json,
-                        @Value("${trackwaypay.razorpay.key-id:}") String keyId,
-                        @Value("${trackwaypay.razorpay.key-secret:}") String secret,
-                        @Value("${trackwaypay.razorpay.webhook-secret:}") String webhookSecret) {
-        this(json, API, keyId, secret, webhookSecret);
+    RazorpayGateway(ObjectMapper json,
+                    @Value("${trackwaypay.razorpay.mode:TEST}") Mode mode,
+                    @Value("${trackwaypay.razorpay.key-id:}") String testKey,
+                    @Value("${trackwaypay.razorpay.key-secret:}") String testSecret,
+                    @Value("${trackwaypay.razorpay.webhook-secret:}") String testWebhook,
+                    @Value("${trackwaypay.razorpay.live-key-id:}") String liveKey,
+                    @Value("${trackwaypay.razorpay.live-key-secret:}") String liveSecret,
+                    @Value("${trackwaypay.razorpay.live-webhook-secret:}") String liveWebhook,
+                    @Value("${trackwaypay.razorpay.live-merchants:}") String liveMerchants) {
+        this(json, API, mode, mode == Mode.TEST ? testKey : liveKey, mode == Mode.TEST ? testSecret : liveSecret,
+                mode == Mode.TEST ? testWebhook : liveWebhook, liveMerchants);
     }
 
-    RazorpayTestGateway(ObjectMapper json, URI base, String keyId, String secret, String webhookSecret) {
+    RazorpayGateway(ObjectMapper json, URI base, String keyId, String secret, String webhookSecret) {
+        this(json, base, Mode.TEST, keyId, secret, webhookSecret, "");
+    }
+
+    RazorpayGateway(ObjectMapper json, URI base, Mode mode, String keyId, String secret, String webhookSecret,
+                    String liveMerchants) {
+        this.mode = mode;
+        this.liveMerchants = liveMerchants.lines().flatMap(line -> java.util.Arrays.stream(line.split(",")))
+                .map(String::strip).filter(value -> !value.isEmpty()).map(UUID::fromString).collect(Collectors.toUnmodifiableSet());
+        if (mode == Mode.LIVE && this.liveMerchants.isEmpty()) {
+            throw new IllegalArgumentException("Configure the authorized Live Mode merchant IDs");
+        }
         this.json = json;
         this.base = base;
         this.webhookSecret = webhookSecret;
-        if (keyId.isBlank() && secret.isBlank() && webhookSecret.isBlank()) {
+        if (mode == Mode.TEST && keyId.isBlank() && secret.isBlank() && webhookSecret.isBlank()) {
             authorization = null;
         } else {
-            if (!keyId.matches("rzp_test_[A-Za-z0-9]+") || secret.isBlank() || webhookSecret.length() < 32) {
-                throw new IllegalArgumentException("Configure Razorpay Test credentials and a webhook secret of at least 32 characters");
+            String prefix = mode == Mode.TEST ? "rzp_test_" : "rzp_live_";
+            if (!keyId.matches(prefix + "[A-Za-z0-9]+") || secret.isBlank() || webhookSecret.length() < 32) {
+                throw new IllegalArgumentException("Configure the selected Razorpay mode credentials and a webhook secret of at least 32 characters");
             }
             authorization = "Basic " + Base64.getEncoder()
                     .encodeToString((keyId + ":" + secret).getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    Mode mode() {
+        return mode;
+    }
+
+    boolean testMode() {
+        return mode == Mode.TEST;
+    }
+
+    void requireMerchant(UUID merchant) {
+        if (!testMode() && !liveMerchants.contains(merchant)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Merchant is not authorized for Live Mode");
         }
     }
 
@@ -84,7 +123,7 @@ final class RazorpayTestGateway {
     JsonNode createLink(String reference, String orderReference, long amount) {
         return call("POST", "payment_links", Map.of(
                 "amount", amount, "currency", "INR", "accept_partial", false,
-                "description", "TrackwayPay Test Mode · " + orderReference, "reference_id", reference,
+                "description", (testMode() ? "TrackwayPay Test Mode · " : "TrackwayPay · ") + orderReference, "reference_id", reference,
                 "notify", Map.of("email", false, "sms", false),
                 "reminder_enable", false), null);
     }
@@ -147,6 +186,6 @@ final class RazorpayTestGateway {
     }
 
     static ResponseStatusException providerUnavailable() {
-        return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Razorpay Test Mode could not confirm this operation. Retry using the same order.");
+        return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Razorpay could not confirm this operation. Retry using the same order.");
     }
 }

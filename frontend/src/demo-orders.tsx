@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowUpRight, Link2, RefreshCw, Share2 } from 'lucide-react';
+import { ArrowUpRight, Link2, MessageCircle, RefreshCw } from 'lucide-react';
 import { ApiError, merchantRequest } from './api';
 import './demo-orders.css';
 
@@ -17,12 +17,13 @@ type Order = {
   refundedAt: string | null;
   simulatedSettlementAt: string | null;
 };
-type Workspace = { enabled: boolean; orders: Order[] };
+type Workspace = { enabled: boolean; mode: 'TEST' | 'LIVE'; orders: Order[] };
 type Details = {
   order: Order;
   timeline: { eventType: string; occurredAt: string }[];
   ledger: { journalKind: string; debitAccount: string; creditAccount: string; amountPaise: number }[];
   receiptNumber: string | null;
+  whatsappShareUrl: string | null;
 };
 
 const endpoint = '/api/demo-orders';
@@ -30,19 +31,24 @@ const labels: Record<State, string> = {
   LINK_PENDING: 'Link pending', AWAITING_PAYMENT: 'Awaiting payment', FAILED: 'Last attempt failed',
   PAID: 'Paid', EXPIRED: 'Expired', CANCELLED: 'Cancelled',
   REFUND_PENDING: 'Refund pending', REFUNDED: 'Refunded', REFUND_FAILED: 'Refund failed',
-  REFUND_UNAVAILABLE: 'Razorpay declined test refund', SIMULATED_REFUND: 'Refund simulated',
+  REFUND_UNAVAILABLE: 'Razorpay declined refund', SIMULATED_REFUND: 'Refund simulated',
 };
 const detailsLabels: Record<string, string> = {
-  ...labels, ORDER_CREATED: 'Order created', LINK_CREATED: 'Razorpay test link created',
-  PAYMENT: 'Test payment', REFUND: 'Test refund', SIMULATED_SETTLEMENT: 'Simulated settlement',
+  ...labels, ORDER_CREATED: 'Order created', LINK_CREATED: 'Razorpay link created',
+  PAYMENT: 'Payment', REFUND: 'Refund', SIMULATED_SETTLEMENT: 'Simulated settlement',
 };
 const money = (paise: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(paise / 100);
 const date = (time: string) => new Intl.DateTimeFormat('en-IN', {
   dateStyle: 'medium', timeStyle: 'short',
 }).format(new Date(time));
-const errorText = (error: unknown) => error instanceof ApiError && error.status === 502
-  ? 'Razorpay Test Mode did not confirm the request. Retry using this order.'
-  : error instanceof Error ? error.message : 'The order could not be loaded.';
+const errorText = (error: unknown) => {
+  if (error instanceof ApiError) {
+    if (error.status === 502) return 'Razorpay did not confirm the request. Retry using this order.';
+    if (error.status === 403) return 'The merchant or recipient is not authorized in this environment.';
+    if (error.status === 409) return 'This order already has different details or its current status does not allow this action.';
+  }
+  return error instanceof Error ? error.message : 'The order could not be loaded.';
+};
 
 export function DemoOrders() {
   const [workspace, setWorkspace] = useState<Workspace>();
@@ -50,6 +56,10 @@ export function DemoOrders() {
   const [selected, setSelected] = useState('');
   const [reference, setReference] = useState('');
   const [amount, setAmount] = useState('');
+  const [mobile, setMobile] = useState('');
+  const [customerName, setCustomerName] = useState('');
+  const [consent, setConsent] = useState(false);
+  const [share, setShare] = useState<{ orderId: string; url: string }>();
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -91,7 +101,7 @@ export function DemoOrders() {
     };
   }, [busy, selected]);
 
-  async function run(request: () => Promise<Details>, onSuccess?: () => void) {
+  async function run(request: () => Promise<Details>, onSuccess?: (result: Details) => void) {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
@@ -103,7 +113,7 @@ export function DemoOrders() {
       setWorkspace(current => current && {
         ...current, orders: [result.order, ...current.orders.filter(order => order.id !== result.order.id)],
       });
-      onSuccess?.();
+      onSuccess?.(result);
     } catch (failure) {
       setActionError(errorText(failure));
     } finally {
@@ -120,15 +130,27 @@ export function DemoOrders() {
       setActionError('Enter an order reference and an amount from ₹1 to ₹1,00,000.');
       return;
     }
-    const input = JSON.stringify({ orderReference: reference.trim(), amountPaise });
+    const notifyCustomer = mobile.trim() !== '';
+    if (notifyCustomer && (!consent || !/^\+[1-9]\d{6,14}$/.test(mobile.trim()))) {
+      setActionError('Enter an international mobile number and confirm WhatsApp consent.');
+      return;
+    }
+    const input = JSON.stringify({
+      orderReference: reference.trim(), amountPaise,
+      whatsapp: notifyCustomer ? { mobile: mobile.trim(), customerName: customerName.trim(), consent } : undefined,
+    });
     if (creation.current?.input !== input) creation.current = { input, key: crypto.randomUUID() };
     const { key } = creation.current;
     void run(() => merchantRequest<Details>(endpoint, {
       method: 'POST', headers: { 'Idempotency-Key': key }, body: input,
-    }), () => {
+    }), result => {
+      setShare(result.whatsappShareUrl ? { orderId: result.order.id, url: result.whatsappShareUrl } : undefined);
       creation.current = undefined;
       setReference('');
       setAmount('');
+      setMobile('');
+      setCustomerName('');
+      setConsent(false);
     });
   }
 
@@ -138,6 +160,8 @@ export function DemoOrders() {
       () => setConfirmRefund(false));
   }
 
+  const testMode = workspace?.mode !== 'LIVE';
+  const modeLabel = testMode ? 'Test Mode' : 'Live Mode';
   const current = details?.order.id === selected ? details : undefined;
   const order = current?.order;
   const canSync = order && ['LINK_PENDING', 'AWAITING_PAYMENT', 'FAILED', 'REFUND_PENDING'].includes(order.state);
@@ -145,24 +169,40 @@ export function DemoOrders() {
   return <div className="demo-orders">
     {loadError && <p className="notice" role="alert">{loadError}</p>}
     {actionError && <p className="notice" role="alert">{actionError}</p>}
-    {!workspace && !loadError && <p role="status">Loading demo orders…</p>}
+    {!workspace && !loadError && <p role="status">Loading payment links…</p>}
     {workspace && !workspace.enabled && <p className="notice" role="status">
-      Razorpay Test Mode is temporarily unavailable. Previously created orders are still visible.
+      Razorpay {modeLabel} is temporarily unavailable. Previously created orders are still visible.
     </p>}
     {workspace?.enabled && <form className="list demo-order-form" onSubmit={create}>
       <div>
-        <h2>Create a test payment link</h2>
-        <p className="workspace-caption">Use sample order details. No real money is collected.</p>
+        <div className="demo-order-title">
+          <h2>Create a payment link</h2><span className="sandbox">{modeLabel}</span>
+        </div>
+        <p className="workspace-caption">{testMode ? 'Test links use sample payments.' : 'Live links accept real payments.'}</p>
       </div>
       <label>Order reference<input value={reference} onChange={event => setReference(event.target.value)}
         required maxLength={100} placeholder="ORD-1024" disabled={busy}/></label>
       <label>Amount in INR<input value={amount} onChange={event => setAmount(event.target.value)}
         required inputMode="decimal" maxLength={9} placeholder="1499.00" disabled={busy}/></label>
-      <button className="primary" type="submit" disabled={busy}><Link2 size={17} aria-hidden="true"/> Create test link</button>
+      <button className="primary" type="submit" disabled={busy}><Link2 size={17} aria-hidden="true"/> Create link</button>
+      <fieldset className="demo-whatsapp-form" disabled={busy}>
+        <legend>Share via WhatsApp</legend>
+        <div className="demo-whatsapp-fields">
+          <label>Customer mobile (optional)<input type="tel" value={mobile} placeholder="+919876543210"
+            maxLength={16} onChange={event => { setMobile(event.target.value); setConsent(false); }}/></label>
+          <label>Customer name (optional)<input value={customerName} maxLength={80}
+            onChange={event => setCustomerName(event.target.value)}/></label>
+        </div>
+        {mobile.trim() && <label className="demo-whatsapp-check">
+          <input type="checkbox" required checked={consent} onChange={event => setConsent(event.target.checked)}/>
+          {testMode ? 'The recipient knows this is a test and agreed to receive the link.'
+            : 'The customer agreed to receive this payment link on WhatsApp.'}
+        </label>}
+      </fieldset>
     </form>}
     {workspace && <div className="demo-order-grid">
-      <section className="list" aria-label="Demo orders">
-        <div className="list-heading"><h2>Recent demo orders</h2></div>
+      <section className="list" aria-label="Payment link orders">
+        <div className="list-heading"><h2>Recent payment link orders</h2></div>
         {workspace.orders.length ? <div className="table-overflow"><table>
           <thead><tr><th>Order</th><th>Amount</th><th>Payment status</th></tr></thead>
           <tbody>{workspace.orders.map(item => <tr key={item.id} className={selected === item.id ? 'selected' : ''}>
@@ -170,46 +210,47 @@ export function DemoOrders() {
               onClick={() => { setSelected(item.id); setActionError(''); setConfirmRefund(false); }}>{item.orderReference}</button></td>
             <td className="numeric">{money(item.amountPaise)}</td><td>{labels[item.state]}</td>
           </tr>)}</tbody>
-        </table></div> : <p className="empty">No demo orders yet.</p>}
+        </table></div> : <p className="empty">No payment links yet.</p>}
       </section>
       {selected && <section className="list demo-order-details" aria-label="Order details">
         {!order ? <p role="status">Loading order…</p> : <>
-          <div className="demo-order-title"><h2>{order.orderReference}</h2><span className="sandbox">Test Mode</span></div>
+          <div className="demo-order-title"><h2>{order.orderReference}</h2><span className="sandbox">{modeLabel}</span></div>
           <p className="demo-order-amount">{money(order.amountPaise)}</p>
           <p role="status">{labels[order.state]}{order.simulatedSettlementAt && ' · Settlement simulated'}</p>
           {order.checkoutUrl && workspace.enabled && <div className="demo-order-actions">
             <a className="primary" href={order.checkoutUrl} target="_blank" rel="noopener noreferrer">
-              Open test checkout <ArrowUpRight size={16} aria-hidden="true"/>
+              {testMode ? 'Open test checkout' : 'Open checkout'} <ArrowUpRight size={16} aria-hidden="true"/>
             </a>
-            <a className="secondary" href={'https://wa.me/?text=' + encodeURIComponent(
-              'TrackwayPay Test Mode · Order ' + order.orderReference + ' · ' + money(order.amountPaise)
-              + '\nDemo payment only. ' + order.checkoutUrl,
-            )} target="_blank" rel="noopener noreferrer"><Share2 size={16} aria-hidden="true"/> Share on WhatsApp</a>
+            {share?.orderId === order.id && <a className="secondary" href={share.url}
+              target="_blank" rel="noopener noreferrer">
+              <MessageCircle size={16} aria-hidden="true"/> Open WhatsApp
+            </a>}
+
           </div>}
           {workspace.enabled && <div className="demo-order-actions">
             {canSync && <button className="secondary" type="button" disabled={busy} onClick={() => action('sync')}>
               <RefreshCw size={16} aria-hidden="true"/> Refresh provider status
             </button>}
-            {order.state === 'PAID' && !order.simulatedSettlementAt && <button className="secondary" type="button"
+            {testMode && order.state === 'PAID' && !order.simulatedSettlementAt && <button className="secondary" type="button"
               disabled={busy} onClick={() => action('simulate-settlement')}>Simulate settlement</button>}
             {(order.state === 'PAID' || order.state === 'REFUND_PENDING') && <button className="secondary" type="button"
-              disabled={busy} onClick={() => setConfirmRefund(true)}>Request test refund</button>}
+              disabled={busy} onClick={() => setConfirmRefund(true)}>{testMode ? 'Request test refund' : 'Request refund'}</button>}
           </div>}
-          {order.state === 'REFUND_UNAVAILABLE' && <div className="demo-order-receipt">
+          {testMode && order.state === 'REFUND_UNAVAILABLE' && <div className="demo-order-receipt">
             <p>Razorpay declined the test refund. You can still simulate a full refund in the demo ledger.</p>
             <button className="secondary" type="button" disabled={busy} onClick={() => action('simulate-refund')}>
               Simulate refund
             </button>
           </div>}
           {confirmRefund && <div className="demo-order-receipt">
-            <p>Request a full test refund of {money(order.amountPaise)}?</p>
+            <p>Request a full {testMode ? 'test refund' : 'refund'} of {money(order.amountPaise)}?</p>
             <div className="demo-order-actions">
               <button className="secondary" disabled={busy} onClick={() => setConfirmRefund(false)}>Cancel</button>
-              <button className="primary" disabled={busy} onClick={() => action('refund')}>Confirm test refund</button>
+              <button className="primary" disabled={busy} onClick={() => action('refund')}>{testMode ? 'Confirm test refund' : 'Confirm refund'}</button>
             </div>
           </div>}
-          {current.receiptNumber && order.paidAt && <section className="demo-order-receipt" aria-label="Test receipt">
-            <h3>Test receipt</h3><p>{current.receiptNumber} · {money(order.amountPaise)}</p>
+          {current.receiptNumber && order.paidAt && <section className="demo-order-receipt" aria-label="Payment receipt">
+            <h3>{testMode ? 'Test receipt' : 'Receipt'}</h3><p>{current.receiptNumber} · {money(order.amountPaise)}</p>
             <p>Paid {date(order.paidAt)}</p>
             {order.refundedAt && <p>Refunded {date(order.refundedAt)}</p>}
             {order.state === 'SIMULATED_REFUND' && <p>Refund simulated in TrackwayPay.</p>}
@@ -220,8 +261,8 @@ export function DemoOrders() {
               <span>{detailsLabels[item.eventType] || item.eventType}</span><time>{date(item.occurredAt)}</time>
             </li>)}</ol>
           </section>
-          {current.ledger.length > 0 && <section className="demo-order-history" aria-label="Demo ledger">
-            <h3>Demo ledger</h3>
+          {current.ledger.length > 0 && <section className="demo-order-history" aria-label="Payment ledger">
+            <h3>{testMode ? 'Demo ledger' : 'Payment ledger'}</h3>
             <ul>{current.ledger.map(journal => <li key={journal.journalKind}>
               <strong>{journal.journalKind === 'REFUND' && order.state === 'SIMULATED_REFUND'
                 ? 'Simulated refund' : detailsLabels[journal.journalKind]} · {money(journal.amountPaise)}</strong>
