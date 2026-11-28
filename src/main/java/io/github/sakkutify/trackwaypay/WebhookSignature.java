@@ -11,10 +11,19 @@ final class WebhookSignature {
     private WebhookSignature() {}
 
     static String sign(String secret, long timestamp, byte[] body) {
+        return hmac(secret, (timestamp + ".").getBytes(StandardCharsets.US_ASCII), body);
+    }
+
+    static boolean matchesRaw(String secret, byte[] body, String signature) {
+        return MessageDigest.isEqual(hmac(secret, new byte[0], body).getBytes(StandardCharsets.US_ASCII),
+                signature.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private static String hmac(String secret, byte[] prefix, byte[] body) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-            mac.update((timestamp + ".").getBytes(StandardCharsets.US_ASCII));
+            mac.update(prefix);
             return HexFormat.of().formatHex(mac.doFinal(body));
         } catch (GeneralSecurityException failure) {
             throw new IllegalStateException("Webhook signing unavailable", failure);

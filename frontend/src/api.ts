@@ -41,16 +41,20 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path = '', options: RequestInit = {}): Promise<T> {
+export async function merchantRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   await session.updateToken(20).catch(() => { throw new ApiError(401); });
   if (!session.token) throw new ApiError(401);
   const headers = new Headers(options.headers);
   headers.set('Authorization', 'Bearer ' + session.token);
   if (options.body) headers.set('Content-Type', 'application/json');
-  const response = await fetch('/api/payments' + path, { ...options, headers });
+  const response = await fetch(path, { ...options, headers });
   if (!response.ok) throw new ApiError(response.status);
   if (response.status === 202) return undefined as T;
   return response.json() as Promise<T>;
+}
+
+function request<T>(path = '', options?: RequestInit) {
+  return merchantRequest<T>('/api/payments' + path, options);
 }
 
 export const listPayments = (signal?: AbortSignal) => request<PaymentSummary[]>('', { signal });
