@@ -43,12 +43,11 @@ class DemoLinkController {
     }
 
     record CreateOrder(String orderReference, long amountPaise, PaymentLinkWhatsApp.Request whatsapp) {}
-    record Workspace(boolean enabled, RazorpayGateway.Mode mode, boolean whatsappAvailable,
-                     List<DemoLinkOrders.Summary> orders) {}
+    record Workspace(boolean enabled, RazorpayGateway.Mode mode, List<DemoLinkOrders.Summary> orders) {}
 
     @GetMapping("/api/demo-orders")
     Workspace list(@AuthenticationPrincipal Jwt jwt) {
-        return new Workspace(gateway.enabled(), gateway.mode(), whatsapp.available(),
+        return new Workspace(gateway.enabled(), gateway.mode(),
                 orders.list(PaymentController.merchantId(jwt)));
     }
 

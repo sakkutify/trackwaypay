@@ -17,7 +17,7 @@ type Order = {
   refundedAt: string | null;
   simulatedSettlementAt: string | null;
 };
-type Workspace = { enabled: boolean; mode: 'TEST' | 'LIVE'; whatsappAvailable: boolean; orders: Order[] };
+type Workspace = { enabled: boolean; mode: 'TEST' | 'LIVE'; orders: Order[] };
 type Details = {
   order: Order;
   timeline: { eventType: string; occurredAt: string }[];
@@ -130,7 +130,7 @@ export function DemoOrders() {
       setActionError('Enter an order reference and an amount from ₹1 to ₹1,00,000.');
       return;
     }
-    const notifyCustomer = workspace?.whatsappAvailable && mobile.trim() !== '';
+    const notifyCustomer = mobile.trim() !== '';
     if (notifyCustomer && (!consent || !/^\+[1-9]\d{6,14}$/.test(mobile.trim()))) {
       setActionError('Enter an international mobile number and confirm WhatsApp consent.');
       return;
@@ -185,7 +185,7 @@ export function DemoOrders() {
       <label>Amount in INR<input value={amount} onChange={event => setAmount(event.target.value)}
         required inputMode="decimal" maxLength={9} placeholder="1499.00" disabled={busy}/></label>
       <button className="primary" type="submit" disabled={busy}><Link2 size={17} aria-hidden="true"/> Create link</button>
-      {workspace.whatsappAvailable ? <fieldset className="demo-whatsapp-form" disabled={busy}>
+      <fieldset className="demo-whatsapp-form" disabled={busy}>
         <legend>Share via WhatsApp</legend>
         <div className="demo-whatsapp-fields">
           <label>Customer mobile (optional)<input type="tel" value={mobile} placeholder="+919876543210"
@@ -195,12 +195,10 @@ export function DemoOrders() {
         </div>
         {mobile.trim() && <label className="demo-whatsapp-check">
           <input type="checkbox" required checked={consent} onChange={event => setConsent(event.target.checked)}/>
-          {testMode ? 'The authorized recipient knows this is a test and agreed to receive the link.'
+          {testMode ? 'The recipient knows this is a test and agreed to receive the link.'
             : 'The customer agreed to receive this payment link on WhatsApp.'}
         </label>}
-      </fieldset> : <p className="workspace-caption demo-whatsapp-form">
-        WhatsApp sharing requires an authorized Test Mode recipient.
-      </p>}
+      </fieldset>
     </form>}
     {workspace && <div className="demo-order-grid">
       <section className="list" aria-label="Payment link orders">

@@ -102,9 +102,9 @@ number. The customer name is optional. After Razorpay creates the link, click **
 **Send** in WhatsApp. The draft contains the order reference, amount and Razorpay payment link.
 It uses the same wording in Test Mode and Live Mode.
 
-For Test Mode, configure `TRACKWAYPAY_WHATSAPP_TEST_RECIPIENTS` on the app service as a comma-separated
-list of E.164 numbers for testers who know that they are testing and have agreed to receive links.
-With an empty list, the Test Mode form can still create links. The regular WhatsApp app or WhatsApp Web
+In Test Mode, confirm for each share that the recipient knows they are testing and has agreed to receive
+the link. For deployments that also require a fixed list, configure `TRACKWAYPAY_WHATSAPP_TEST_RECIPIENTS`
+on the app service as a comma-separated list of E.164 numbers. The regular WhatsApp app or WhatsApp Web
 handles the message. The order stores no phone number or name from the sharing form.
 
 [WhatsApp Click to Chat help](https://faq.whatsapp.com/5913398998672934/?locale=en_US)

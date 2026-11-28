@@ -41,9 +41,6 @@ final class PaymentLinkWhatsApp {
                 .map(PaymentLinkWhatsApp::normalizeMobile).collect(Collectors.toUnmodifiableSet());
     }
 
-    boolean available() {
-        return !razorpay.testMode() || !testRecipients.isEmpty();
-    }
 
     Recipient validate(Request request) {
         if (request == null) return null;
@@ -51,7 +48,7 @@ final class PaymentLinkWhatsApp {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Customer consent is required");
         }
         String mobile = normalizeMobile(request.mobile());
-        if (razorpay.testMode() && !testRecipients.contains(mobile)) {
+        if (razorpay.testMode() && !testRecipients.isEmpty() && !testRecipients.contains(mobile)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This number is not authorized for Test Mode sharing");
         }
         String name = request.customerName() == null ? "" : request.customerName().strip();

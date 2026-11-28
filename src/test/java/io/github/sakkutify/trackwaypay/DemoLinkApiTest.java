@@ -228,6 +228,17 @@ class DemoLinkApiTest {
         assertThat(liveMessage).isEqualTo(testMessage).startsWith("Hello there,");
     }
 
+    @Test
+    void permitsAnyConsentingTesterWhenNoFixedListIsConfigured() {
+        var gateway = new RazorpayGateway(JSON, PROVIDER.url(), "rzp_test_Fixture", "fake-secret", WEBHOOK_SECRET);
+        var sharing = new PaymentLinkWhatsApp(gateway, "");
+        String newTester = "+919876543211";
+        assertThatThrownBy(() -> sharing.validate(new PaymentLinkWhatsApp.Request(newTester, null, false)))
+                .hasMessageContaining("consent is required");
+        assertThat(sharing.validate(new PaymentLinkWhatsApp.Request(newTester, null, true)).mobile())
+                .isEqualTo(newTester);
+    }
+
     private static String message(URI share) {
         return URLDecoder.decode(share.getRawQuery().substring("text=".length()), StandardCharsets.UTF_8);
     }
