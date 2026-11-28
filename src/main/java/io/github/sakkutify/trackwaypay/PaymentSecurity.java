@@ -33,7 +33,8 @@ class PaymentSecurity {
                     } else {
                         requests.requestMatchers(HttpMethod.POST, "/api/demo-store/webhooks").permitAll();
                     }
-                    requests.requestMatchers("/api/payments/**").authenticated()
+                    requests.requestMatchers(HttpMethod.POST, "/api/razorpay/test-webhook").permitAll();
+                    requests.requestMatchers("/api/payments/**", "/api/demo-orders/**").authenticated()
                             .dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.ASYNC).permitAll()
                             .anyRequest().denyAll();
                 })

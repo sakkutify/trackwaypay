@@ -64,3 +64,32 @@ The Keycloak image defaults to a heap ceiling for a 1 GiB target. For a Free Ren
 2. Confirm that an unauthenticated request to `/api/payments` is rejected and that the redirect URI uses the public app origin and `/dashboard`.
 3. Sign in as the demo merchant, authorize a sandbox payment and capture it. Confirm the state moves to settled and the ledger and signed webhook receipt update.
 4. Retry capture with the original idempotency key and confirm the same result.
+
+## Razorpay Test Mode orders
+
+The merchant dashboard includes Demo Orders. These orders use Razorpay-hosted Test Mode Payment Links.
+The existing sandbox Payments, Settlements and Ledger views continue to use the simulator.
+
+Set all three variables on the app service to enable Demo Orders:
+
+| Variable | Value |
+| --- | --- |
+| TRACKWAYPAY_RAZORPAY_TEST_KEY_ID | Razorpay Test API key ID beginning with rzp_test_ |
+| TRACKWAYPAY_RAZORPAY_TEST_KEY_SECRET | The matching Test API key secret |
+| TRACKWAYPAY_RAZORPAY_TEST_WEBHOOK_SECRET | An independent random secret of at least 32 characters |
+
+The app rejects a live key at startup. When all three variables are unset, Demo Orders remains readable
+and provider actions are disabled. Share on WhatsApp opens a prefilled message and leaves Send to the merchant.
+
+In the Razorpay Payments dashboard, switch to Test Mode and add a webhook for the public app origin followed
+by /api/razorpay/test-webhook. Use the same webhook secret configured on the app service. Subscribe to
+payment_link.paid, payment_link.expired, payment_link.cancelled, payment.failed, refund.created,
+refund.processed and refund.failed. Use the Test Mode webhook configuration for this URL.
+
+For release verification, create a test order, check that the link opens Razorpay in Test Mode, and complete a
+mock payment. Check the status, receipt and ledger. Exercise a failed attempt, replay a webhook delivery,
+verify status reconciliation, and request a full test refund. The settlement action is an explicitly labeled
+simulation. It does not initiate any bank movement.
+
+[Razorpay payment-link events](https://razorpay.com/docs/webhooks/payment-links) ·
+[Razorpay webhook validation](https://razorpay.com/docs/webhooks/validate-test)
