@@ -88,7 +88,8 @@ refund.processed and refund.failed. Use the Test Mode webhook configuration for 
 
 For release verification, create a test order, check that the link opens Razorpay in Test Mode, and complete a
 mock payment. Check the status, receipt and ledger. Exercise a failed attempt, replay a webhook delivery,
-verify status reconciliation, and request a full test refund. The settlement action is an explicitly labeled
+verify status reconciliation, and request a full test refund. If Razorpay rejects the refund, check that the
+separate Simulate refund action records a demo ledger entry and identifies it as simulated. The settlement action is an explicitly labeled
 simulation. It does not initiate any bank movement.
 
 [Razorpay payment-link events](https://razorpay.com/docs/webhooks/payment-links) ·

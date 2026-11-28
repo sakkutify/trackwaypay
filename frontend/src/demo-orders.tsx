@@ -5,7 +5,7 @@ import { ApiError, merchantRequest } from './api';
 import './demo-orders.css';
 
 type State = 'LINK_PENDING' | 'AWAITING_PAYMENT' | 'FAILED' | 'PAID' | 'EXPIRED' | 'CANCELLED'
-  | 'REFUND_PENDING' | 'REFUNDED' | 'REFUND_FAILED';
+  | 'REFUND_PENDING' | 'REFUNDED' | 'REFUND_FAILED' | 'REFUND_UNAVAILABLE' | 'SIMULATED_REFUND';
 type Order = {
   id: string;
   orderReference: string;
@@ -30,6 +30,7 @@ const labels: Record<State, string> = {
   LINK_PENDING: 'Link pending', AWAITING_PAYMENT: 'Awaiting payment', FAILED: 'Last attempt failed',
   PAID: 'Paid', EXPIRED: 'Expired', CANCELLED: 'Cancelled',
   REFUND_PENDING: 'Refund pending', REFUNDED: 'Refunded', REFUND_FAILED: 'Refund failed',
+  REFUND_UNAVAILABLE: 'Razorpay declined test refund', SIMULATED_REFUND: 'Refund simulated',
 };
 const detailsLabels: Record<string, string> = {
   ...labels, ORDER_CREATED: 'Order created', LINK_CREATED: 'Razorpay test link created',
@@ -131,7 +132,7 @@ export function DemoOrders() {
     });
   }
 
-  function action(operation: 'sync' | 'refund' | 'simulate-settlement') {
+  function action(operation: 'sync' | 'refund' | 'simulate-settlement' | 'simulate-refund') {
     const id = selected;
     if (id) void run(() => merchantRequest<Details>(endpoint + '/' + id + '/' + operation, { method: 'POST' }),
       () => setConfirmRefund(false));
@@ -194,6 +195,12 @@ export function DemoOrders() {
             {(order.state === 'PAID' || order.state === 'REFUND_PENDING') && <button className="secondary" type="button"
               disabled={busy} onClick={() => setConfirmRefund(true)}>Request test refund</button>}
           </div>}
+          {order.state === 'REFUND_UNAVAILABLE' && <div className="demo-order-receipt">
+            <p>Razorpay declined the test refund. You can still simulate a full refund in the demo ledger.</p>
+            <button className="secondary" type="button" disabled={busy} onClick={() => action('simulate-refund')}>
+              Simulate refund
+            </button>
+          </div>}
           {confirmRefund && <div className="demo-order-receipt">
             <p>Request a full test refund of {money(order.amountPaise)}?</p>
             <div className="demo-order-actions">
@@ -205,6 +212,7 @@ export function DemoOrders() {
             <h3>Test receipt</h3><p>{current.receiptNumber} · {money(order.amountPaise)}</p>
             <p>Paid {date(order.paidAt)}</p>
             {order.refundedAt && <p>Refunded {date(order.refundedAt)}</p>}
+            {order.state === 'SIMULATED_REFUND' && <p>Refund simulated in TrackwayPay.</p>}
           </section>}
           <section className="demo-order-history" aria-label="Payment timeline">
             <h3>Payment timeline</h3>
@@ -215,7 +223,8 @@ export function DemoOrders() {
           {current.ledger.length > 0 && <section className="demo-order-history" aria-label="Demo ledger">
             <h3>Demo ledger</h3>
             <ul>{current.ledger.map(journal => <li key={journal.journalKind}>
-              <strong>{detailsLabels[journal.journalKind]} · {money(journal.amountPaise)}</strong>
+              <strong>{journal.journalKind === 'REFUND' && order.state === 'SIMULATED_REFUND'
+                ? 'Simulated refund' : detailsLabels[journal.journalKind]} · {money(journal.amountPaise)}</strong>
               <span>Debit {journal.debitAccount} · Credit {journal.creditAccount}</span>
             </li>)}</ul>
           </section>}

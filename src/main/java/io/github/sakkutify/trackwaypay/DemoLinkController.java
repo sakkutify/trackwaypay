@@ -70,6 +70,11 @@ class DemoLinkController {
         return orders.refund(reserve(jwt), id);
     }
 
+    @PostMapping("/api/demo-orders/{id}/simulate-refund")
+    DemoLinkOrders.Details simulateRefund(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
+        return orders.simulateRefund(reserve(jwt), id);
+    }
+
     @PostMapping("/api/demo-orders/{id}/simulate-settlement")
     DemoLinkOrders.Details settle(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
         return orders.simulateSettlement(reserve(jwt), id);

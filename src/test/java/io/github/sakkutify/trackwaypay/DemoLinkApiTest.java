@@ -146,6 +146,33 @@ class DemoLinkApiTest {
         assertState(path, "REFUNDED");
     }
 
+    @Test
+    void separatesSimulatedRefundFromProviderRefundAfterDefinitiveRejection() throws Exception {
+        JsonNode order = call("POST", API, merchant, UUID.randomUUID().toString(),
+                order("sandbox-refund-rejected", 10000), 201).path("order");
+        String id = order.path("id").asText();
+        String path = API + "/" + id;
+        Link row = PROVIDER.links.get("tw_" + id.replace("-", ""));
+        String paid = JSON.writeValueAsString(Map.of("event", "payment_link.paid", "payload", Map.of(
+                "payment_link", Map.of("entity", row.link("paid")), "payment", Map.of("entity", row.payment("captured")))));
+        webhook(UUID.randomUUID().toString(), paid, sign(paid), 204);
+        call("POST", path + "/simulate-refund", merchant, null, null, 409);
+        call("POST", path + "/refund", merchant, null, null, 200);
+        JsonNode unavailable = assertState(path, "REFUND_UNAVAILABLE");
+        assertThat(unavailable.path("ledger").size()).isEqualTo(1);
+        call("POST", path + "/simulate-refund", merchant, null, null, 200);
+        call("POST", path + "/simulate-refund", merchant, null, null, 200);
+        JsonNode simulated = assertState(path, "SIMULATED_REFUND");
+        assertThat(simulated.path("order").path("refundedAt").isNull()).isTrue();
+        assertThat(simulated.path("ledger").size()).isEqualTo(2);
+        String processed = JSON.writeValueAsString(Map.of("event", "refund.processed", "payload", Map.of(
+                "refund", Map.of("entity", row.refund("processed")))));
+        webhook(UUID.randomUUID().toString(), processed, sign(processed), 204);
+        JsonNode confirmed = assertState(path, "REFUNDED");
+        assertThat(confirmed.path("order").path("refundedAt").isString()).isTrue();
+        assertThat(confirmed.path("ledger").size()).isEqualTo(2);
+    }
+
     private JsonNode assertState(String path, String state) throws Exception {
         JsonNode detail = call("GET", path, merchant, null, null, 200);
         assertThat(detail.path("order").path("state").asText()).isEqualTo(state);
@@ -186,7 +213,7 @@ class DemoLinkApiTest {
         return HexFormat.of().formatHex(mac.doFinal(body.getBytes(StandardCharsets.UTF_8)));
     }
 
-    private record Link(String reference, String suffix, long amount) {
+    private record Link(String reference, String suffix, long amount, boolean rejectRefund) {
         Map<String, Object> link(String status) {
             return Map.of("id", "plink_" + suffix, "reference_id", reference, "amount", amount,
                     "currency", "INR", "amount_paid", "paid".equals(status) ? amount : 0,
@@ -232,7 +259,8 @@ class DemoLinkApiTest {
                 } else if (path.equals("/v1/payment_links") && request.getRequestMethod().equals("POST")) {
                     JsonNode input = JSON.readTree(request.getRequestBody());
                     String ref = input.path("reference_id").asText();
-                    Link link = new Link(ref, ref.substring(3, 17), input.path("amount").asLong());
+                    Link link = new Link(ref, ref.substring(3, 17), input.path("amount").asLong(),
+                            input.path("description").asText().endsWith("sandbox-refund-rejected"));
                     if (input.path("accept_partial").asBoolean() || !input.path("description").asText().contains("Test Mode")
                             || input.path("notify").path("sms").asBoolean()) {
                         reply(request, 400, Map.of("error", "Unexpected link configuration"));
@@ -248,6 +276,10 @@ class DemoLinkApiTest {
                 } else if (path.matches("/v1/payments/pay_[A-Za-z0-9]+/refund")) {
                     String payment = path.split("/")[3];
                     Link link = links.values().stream().filter(l -> payment.equals("pay_" + l.suffix())).findFirst().orElseThrow();
+                    if (link.rejectRefund()) {
+                        reply(request, 400, Map.of("error", "Test refund rejected"));
+                        return;
+                    }
                     String key = request.getRequestHeaders().getFirst("X-Refund-Idempotency");
                     if (key != null && refundKeys.putIfAbsent(key, true) == null) refunds.incrementAndGet();
                     reply(request, key == null ? 400 : 200, link.refund("pending"));

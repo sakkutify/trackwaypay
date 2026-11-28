@@ -22,6 +22,12 @@ import tools.jackson.databind.ObjectMapper;
 
 @Component
 final class RazorpayTestGateway {
+    static final class RefundRejected extends ResponseStatusException {
+        RefundRejected() {
+            super(HttpStatus.BAD_REQUEST, "Razorpay rejected the test refund");
+        }
+    }
+
     private static final URI API = URI.create("https://api.razorpay.com/v1/");
     private final ObjectMapper json;
     private final URI base;
@@ -127,6 +133,7 @@ final class RazorpayTestGateway {
                             ? HttpRequest.BodyPublishers.noBody()
                             : HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body))).build(),
                     HttpResponse.BodyHandlers.ofByteArray());
+            if (refundKey != null && response.statusCode() == 400) throw new RefundRejected();
             if (response.statusCode() < 200 || response.statusCode() >= 300) throw providerUnavailable();
             JsonNode result = json.readTree(response.body());
             if (!result.isObject()) throw providerUnavailable();

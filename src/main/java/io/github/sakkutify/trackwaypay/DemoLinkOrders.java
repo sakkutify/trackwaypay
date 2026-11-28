@@ -22,7 +22,8 @@ final class DemoLinkOrders {
     private static final Logger LOG = LoggerFactory.getLogger(DemoLinkOrders.class);
 
     enum State {
-        LINK_PENDING, AWAITING_PAYMENT, FAILED, PAID, EXPIRED, CANCELLED, REFUND_PENDING, REFUNDED, REFUND_FAILED;
+        LINK_PENDING, AWAITING_PAYMENT, FAILED, PAID, EXPIRED, CANCELLED, REFUND_PENDING, REFUNDED, REFUND_FAILED,
+        REFUND_UNAVAILABLE, SIMULATED_REFUND;
 
         boolean unpaid() {
             return this == LINK_PENDING || this == AWAITING_PAYMENT || this == FAILED;
@@ -171,6 +172,7 @@ final class DemoLinkOrders {
         gateway.requireEnabled();
         Order order = owned(merchant, id, false);
         if (order.state() == State.REFUNDED || order.state() == State.REFUND_FAILED
+                || order.state() == State.REFUND_UNAVAILABLE || order.state() == State.SIMULATED_REFUND
                 || (order.state() == State.REFUND_PENDING && order.providerRefundId() != null)) {
             return details(merchant, id);
         }
@@ -181,8 +183,30 @@ final class DemoLinkOrders {
             Order locked = owned(merchant, id, true);
             if (locked.state() == State.PAID) transition(locked, State.REFUND_PENDING);
         });
-        JsonNode result = gateway.refund(order.providerPaymentId(), order.amountPaise(), order.id().toString());
-        tx.executeWithoutResult(status -> applyRefund(owned(merchant, id, true), result));
+        try {
+            JsonNode result = gateway.refund(order.providerPaymentId(), order.amountPaise(), order.id().toString());
+            tx.executeWithoutResult(status -> applyRefund(owned(merchant, id, true), result));
+        } catch (RazorpayTestGateway.RefundRejected rejected) {
+            tx.executeWithoutResult(status -> {
+                Order locked = owned(merchant, id, true);
+                if (locked.state() == State.REFUND_PENDING && locked.providerRefundId() == null) {
+                    transition(locked, State.REFUND_UNAVAILABLE);
+                }
+            });
+        }
+        return details(merchant, id);
+    }
+
+    Details simulateRefund(UUID merchant, UUID id) {
+        tx.executeWithoutResult(status -> {
+            Order order = owned(merchant, id, true);
+            if (order.state() == State.SIMULATED_REFUND) return;
+            if (order.state() != State.REFUND_UNAVAILABLE) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Razorpay must reject the test refund first");
+            }
+            refundJournal(order);
+            transition(order, State.SIMULATED_REFUND);
+        });
         return details(merchant, id);
     }
 
@@ -327,13 +351,18 @@ final class DemoLinkOrders {
             case "pending" -> State.REFUND_PENDING;
             default -> throw RazorpayTestGateway.providerUnavailable();
         };
+        if (order.state() == State.SIMULATED_REFUND && next != State.REFUNDED) return;
         jdbc.sql("UPDATE demo_link_orders SET provider_refund_id = ? WHERE id = ?").params(refundId, order.id()).update();
         if (next == State.REFUNDED) {
             jdbc.sql("UPDATE demo_link_orders SET refunded_at = now() WHERE id = ?").param(order.id()).update();
-            journal(order, "REFUND", "Demo merchant proceeds",
-                    order.simulatedSettlementAt() == null ? "Test gateway clearing" : "Demo cash");
+            if (order.state() != State.SIMULATED_REFUND) refundJournal(order);
         }
         transition(order, next);
+    }
+
+    private void refundJournal(Order order) {
+        journal(order, "REFUND", "Demo merchant proceeds",
+                order.simulatedSettlementAt() == null ? "Test gateway clearing" : "Demo cash");
     }
 
     private Order owned(UUID merchant, UUID id, boolean lock) {

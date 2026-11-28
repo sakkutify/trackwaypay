@@ -6,7 +6,7 @@ CREATE TABLE demo_link_orders (
     idempotency_key uuid NOT NULL,
     state varchar(24) NOT NULL CHECK (state IN (
         'LINK_PENDING', 'AWAITING_PAYMENT', 'FAILED', 'PAID', 'EXPIRED',
-        'CANCELLED', 'REFUND_PENDING', 'REFUNDED', 'REFUND_FAILED'
+        'CANCELLED', 'REFUND_PENDING', 'REFUNDED', 'REFUND_FAILED', 'REFUND_UNAVAILABLE', 'SIMULATED_REFUND'
     )),
     provider_link_id varchar(80) UNIQUE,
     provider_order_id varchar(80) UNIQUE,
