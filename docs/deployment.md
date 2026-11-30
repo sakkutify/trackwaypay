@@ -56,3 +56,39 @@ Complete the [release verification](#release-verification) with the hosted demo 
 2. Deploy the dashboard, API, worker and infrastructure. Verify sign-in and fresh-session access over HTTPS.
 3. Run the workflow using one sandbox payment. Confirm the same authorization and capture keys are safe to retry, Kafka settlement posts once, refund appears in the ledger, and webhook delivery is recorded.
 4. Compare the hosted benchmark with the local baseline. Report the environment, configured load, observed HTTP requests/sec, captured payments/sec, p99 latency, error rate and dropped iterations. Kafka settlement throughput requires a separate measurement from capture.
+## Gradle build releases on Render
+
+The app images run the checked-in Gradle wrapper on Java 21. `Dockerfile.cloud` also bundles the
+production React dashboard. The existing Keycloak service is deployed independently.
+
+Push the release revision to `release-gradle`. The push runs **TrackwayPay CI**, which exercises the
+backend against PostgreSQL and Redis and runs the full Docker Compose smoke test. The Gradle wrapper
+can also run the backend integration tests from a shell with the test database and Redis configured:
+
+```text
+./gradlew --no-daemon clean check bootJar
+```
+
+Keep the Render service's automatic deployments off. Set `RENDER_API_KEY` in your release shell
+and authenticate GitHub CLI. Set `$serviceId` and `$sourceId` to the app service and its linked Docker
+Build Source. After CI passes, use the release script to build the tested revision and promote its
+returned build ID:
+
+```powershell
+$release = ./scripts/render-release.ps1 -Action Build -ServiceId $serviceId -BuildSourceId $sourceId -Revision (git rev-parse HEAD)
+./scripts/render-release.ps1 -Action Deploy -ServiceId $serviceId -BuildSourceId $sourceId -BuildId $release.buildId
+```
+
+After deployment, verify public health, merchant sign-in and a test payment link. Record the build ID
+and deploy ID together once those checks pass. To restore that release later, use its successful
+deploy ID. Render restores the original artifact, including the build ID for Build Source deployments.
+
+```powershell
+./scripts/render-release.ps1 -Action Rollback -ServiceId $serviceId -DeployId $stableDeployId
+```
+
+Keep database migrations compatible with the previous release. Although the app artifact rolls back,
+the managed PostgreSQL database keeps its current data and migrations.
+
+[Render build and promotion API](https://api-docs.render.com/reference/create-deploy) ·
+[Render artifact rollbacks](https://render.com/docs/rollbacks)

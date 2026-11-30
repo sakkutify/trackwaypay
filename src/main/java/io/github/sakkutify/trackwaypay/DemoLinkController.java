@@ -32,14 +32,16 @@ class DemoLinkController {
     private final MerchantRateLimiter limiter;
     private final PaymentLinkWhatsApp whatsapp;
     private final ObjectMapper json;
+    private final SettlementReconciliation reconciliation;
 
     DemoLinkController(DemoLinkOrders orders, RazorpayGateway gateway, MerchantRateLimiter limiter,
-                       ObjectMapper json, PaymentLinkWhatsApp whatsapp) {
+                       ObjectMapper json, PaymentLinkWhatsApp whatsapp, SettlementReconciliation reconciliation) {
         this.orders = orders;
         this.gateway = gateway;
         this.limiter = limiter;
         this.json = json;
         this.whatsapp = whatsapp;
+        this.reconciliation = reconciliation;
     }
 
     record CreateOrder(String orderReference, long amountPaise, PaymentLinkWhatsApp.Request whatsapp) {}
@@ -63,6 +65,15 @@ class DemoLinkController {
         return orders.create(reserve(jwt), key, input.orderReference(), input.amountPaise(), whatsapp.validate(input.whatsapp()));
     }
 
+    @PostMapping("/api/demo-orders/reconciliation")
+    List<SettlementReconciliation.Finding> reconcile(@AuthenticationPrincipal Jwt jwt,
+                                                     @RequestBody SettlementReconciliation.Report report) {
+        if (!gateway.testMode() && report.source() == SettlementReconciliation.Source.SIMULATOR) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Simulator reports are available in Test Mode");
+        }
+        return reconciliation.compare(reserve(jwt), report);
+    }
+
     @PostMapping("/api/demo-orders/{id}/sync")
     DemoLinkOrders.Details sync(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
         return orders.synchronize(reserve(jwt), id);
@@ -71,6 +82,20 @@ class DemoLinkController {
     @PostMapping("/api/demo-orders/{id}/refund")
     DemoLinkOrders.Details refund(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
         return orders.refund(reserve(jwt), id);
+    }
+
+    record RefundAmount(long amountPaise) {}
+
+    @PostMapping("/api/demo-orders/{id}/refunds")
+    DemoLinkOrders.Details partialRefund(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
+                                        @RequestHeader("Idempotency-Key") UUID key, @RequestBody RefundAmount refund) {
+        return orders.partialRefund(reserve(jwt), id, key, refund.amountPaise());
+    }
+
+    @PostMapping("/api/demo-orders/{id}/refunds/{refundId}/simulate")
+    DemoLinkOrders.Details simulatePartialRefund(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
+                                                @PathVariable UUID refundId) {
+        return orders.simulatePartialRefund(reserve(jwt), id, refundId);
     }
 
     @PostMapping("/api/demo-orders/{id}/simulate-refund")

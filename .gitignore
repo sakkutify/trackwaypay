@@ -1,4 +1,4 @@
-﻿/target/
+/target/
 /.env
 /compose.override.yaml
 /.idea/
@@ -8,3 +8,6 @@
 /frontend/dist/
 /frontend/.env.local
 /frontend/.env.*.local
+
+/.gradle/
+/build/

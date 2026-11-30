@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowUpRight, Link2, MessageCircle, RefreshCw } from 'lucide-react';
 import { ApiError, merchantRequest } from './api';
+import { SettlementReports } from './settlement-reports';
 import './demo-orders.css';
 
 type State = 'LINK_PENDING' | 'AWAITING_PAYMENT' | 'FAILED' | 'PAID' | 'EXPIRED' | 'CANCELLED'
@@ -23,9 +24,21 @@ type Details = {
   timeline: { eventType: string; occurredAt: string }[];
   ledger: { journalKind: string; debitAccount: string; creditAccount: string; amountPaise: number }[];
   receiptNumber: string | null;
+  refunds: Refund[];
+  refundablePaise: number;
+  providerPaymentId: string | null;
   whatsappShareUrl: string | null;
 };
 
+type Refund = {
+  id: string; requestKey: string; amountPaise: number;
+  state: 'SUBMITTING' | 'PENDING' | 'PROCESSED' | 'FAILED' | 'REJECTED' | 'SIMULATED';
+  providerId: string | null;
+};
+const refundLabels: Record<Refund['state'], string> = {
+  SUBMITTING: 'Awaiting confirmation', PENDING: 'Pending at Razorpay', PROCESSED: 'Confirmed',
+  FAILED: 'Failed', REJECTED: 'Declined by Razorpay', SIMULATED: 'Simulated',
+};
 const endpoint = '/api/demo-orders';
 const labels: Record<State, string> = {
   LINK_PENDING: 'Link pending', AWAITING_PAYMENT: 'Awaiting payment', FAILED: 'Last attempt failed',
@@ -36,6 +49,9 @@ const labels: Record<State, string> = {
 const detailsLabels: Record<string, string> = {
   ...labels, ORDER_CREATED: 'Order created', LINK_CREATED: 'Razorpay link created',
   PAYMENT: 'Payment', REFUND: 'Refund', SIMULATED_SETTLEMENT: 'Simulated settlement',
+  PARTIAL_REFUND: 'Custom refund', SIMULATED_PARTIAL_REFUND: 'Simulated custom refund',
+  PARTIAL_REFUND_REQUESTED: 'Custom refund requested', PARTIAL_REFUND_PROCESSED: 'Custom refund confirmed',
+  PARTIAL_REFUND_SIMULATED: 'Custom refund simulated',
 };
 const money = (paise: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(paise / 100);
 const date = (time: string) => new Intl.DateTimeFormat('en-IN', {
@@ -64,6 +80,8 @@ export function DemoOrders() {
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmRefund, setConfirmRefund] = useState(false);
+  const [refundAmount, setRefundAmount] = useState('');
+  const refundRequest = useRef<{ orderId: string; amountPaise: number; key: string } | undefined>(undefined);
   const creation = useRef<{ input: string; key: string } | undefined>(undefined);
   const inFlight = useRef(false);
 
@@ -160,11 +178,38 @@ export function DemoOrders() {
       () => setConfirmRefund(false));
   }
 
+  function submitPartial(amountPaise: number, key: string) {
+    void run(() => merchantRequest<Details>(endpoint + '/' + selected + '/refunds', {
+      method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ amountPaise }),
+    }), () => {
+      if (refundRequest.current?.key === key) refundRequest.current = undefined;
+      setRefundAmount('');
+    });
+  }
+
+  function createPartial(event: FormEvent) {
+    event.preventDefault();
+    const value = /^(\d{1,6})(?:\.(\d{1,2}))?$/.exec(refundAmount.trim());
+    const amountPaise = value && Number(value[1]) * 100 + Number((value[2] || '').padEnd(2, '0'));
+    if (!amountPaise || !current || amountPaise > current.refundablePaise) {
+      setActionError('Enter a refund amount within the available balance.');
+      return;
+    }
+    if (refundRequest.current?.orderId !== selected || refundRequest.current.amountPaise !== amountPaise) {
+      refundRequest.current = { orderId: selected, amountPaise, key: crypto.randomUUID() };
+    }
+    submitPartial(amountPaise, refundRequest.current.key);
+  }
+
+  function simulatePartial(id: string) {
+    void run(() => merchantRequest<Details>(endpoint + '/' + selected + '/refunds/' + id + '/simulate', { method: 'POST' }));
+  }
+
   const testMode = workspace?.mode !== 'LIVE';
   const modeLabel = testMode ? 'Test Mode' : 'Live Mode';
   const current = details?.order.id === selected ? details : undefined;
   const order = current?.order;
-  const canSync = order && ['LINK_PENDING', 'AWAITING_PAYMENT', 'FAILED', 'REFUND_PENDING'].includes(order.state);
+  const canSync = order && (['LINK_PENDING', 'AWAITING_PAYMENT', 'FAILED', 'REFUND_PENDING'].includes(order.state) || current?.refunds.some(refund => refund.state === 'PENDING'));
 
   return <div className="demo-orders">
     {loadError && <p className="notice" role="alert">{loadError}</p>}
@@ -207,7 +252,7 @@ export function DemoOrders() {
           <thead><tr><th>Order</th><th>Amount</th><th>Payment status</th></tr></thead>
           <tbody>{workspace.orders.map(item => <tr key={item.id} className={selected === item.id ? 'selected' : ''}>
             <td><button type="button" className="row-button" aria-pressed={selected === item.id} disabled={busy}
-              onClick={() => { setSelected(item.id); setActionError(''); setConfirmRefund(false); }}>{item.orderReference}</button></td>
+              onClick={() => { setSelected(item.id); setActionError(''); setConfirmRefund(false); setRefundAmount(''); }}>{item.orderReference}</button></td>
             <td className="numeric">{money(item.amountPaise)}</td><td>{labels[item.state]}</td>
           </tr>)}</tbody>
         </table></div> : <p className="empty">No payment links yet.</p>}
@@ -231,11 +276,32 @@ export function DemoOrders() {
             {canSync && <button className="secondary" type="button" disabled={busy} onClick={() => action('sync')}>
               <RefreshCw size={16} aria-hidden="true"/> Refresh provider status
             </button>}
-            {testMode && order.state === 'PAID' && !order.simulatedSettlementAt && <button className="secondary" type="button"
+            {testMode && order.state === 'PAID' && !order.simulatedSettlementAt && current.refundablePaise === order.amountPaise && <button className="secondary" type="button"
               disabled={busy} onClick={() => action('simulate-settlement')}>Simulate settlement</button>}
-            {(order.state === 'PAID' || order.state === 'REFUND_PENDING') && <button className="secondary" type="button"
+            {((order.state === 'PAID' && current.refundablePaise === order.amountPaise) || order.state === 'REFUND_PENDING') && <button className="secondary" type="button"
               disabled={busy} onClick={() => setConfirmRefund(true)}>{testMode ? 'Request test refund' : 'Request refund'}</button>}
           </div>}
+          {workspace.enabled && current.refundablePaise > 0 && <form className="demo-order-receipt" onSubmit={createPartial}>
+            <h3>Refund a custom amount</h3>
+            <p>Available to refund {money(current.refundablePaise)}</p>
+            <label>Refund amount in INR<input className="reconciliation-input" value={refundAmount} inputMode="decimal"
+              required maxLength={9} onChange={event => setRefundAmount(event.target.value)}/></label>
+            <div className="demo-order-actions"><button className="secondary" disabled={busy} type="submit">
+              {testMode ? 'Request custom test refund' : 'Request custom refund'}
+            </button></div>
+          </form>}
+          {current.refunds.length > 0 && <section className="demo-order-history" aria-label="Refund operations">
+            <h3>Refund operations</h3>
+            <ul>{current.refunds.map(refund => <li key={refund.id}>
+              <strong>{money(refund.amountPaise)} · {refundLabels[refund.state]}</strong>
+              {refund.providerId && <span>{refund.providerId}</span>}
+              {workspace.enabled && refund.state === 'SUBMITTING' && <button className="secondary" disabled={busy}
+                type="button" onClick={() => submitPartial(refund.amountPaise, refund.requestKey)}>Retry confirmation</button>}
+              {testMode && refund.state === 'REJECTED' && refund.amountPaise <= current.refundablePaise &&
+                <button className="secondary" type="button" disabled={busy}
+                  onClick={() => simulatePartial(refund.id)}>Simulate this refund</button>}
+            </li>)}</ul>
+          </section>}
           {testMode && order.state === 'REFUND_UNAVAILABLE' && <div className="demo-order-receipt">
             <p>Razorpay declined the test refund. You can still simulate a full refund in the demo ledger.</p>
             <button className="secondary" type="button" disabled={busy} onClick={() => action('simulate-refund')}>
@@ -251,7 +317,7 @@ export function DemoOrders() {
           </div>}
           {current.receiptNumber && order.paidAt && <section className="demo-order-receipt" aria-label="Payment receipt">
             <h3>{testMode ? 'Test receipt' : 'Receipt'}</h3><p>{current.receiptNumber} · {money(order.amountPaise)}</p>
-            <p>Paid {date(order.paidAt)}</p>
+            <p>Paid {date(order.paidAt)}</p>{current.providerPaymentId && <p>Gateway reference {current.providerPaymentId}</p>}
             {order.refundedAt && <p>Refunded {date(order.refundedAt)}</p>}
             {order.state === 'SIMULATED_REFUND' && <p>Refund simulated in TrackwayPay.</p>}
           </section>}
@@ -263,7 +329,7 @@ export function DemoOrders() {
           </section>
           {current.ledger.length > 0 && <section className="demo-order-history" aria-label="Payment ledger">
             <h3>{testMode ? 'Demo ledger' : 'Payment ledger'}</h3>
-            <ul>{current.ledger.map(journal => <li key={journal.journalKind}>
+            <ul>{current.ledger.map((journal, index) => <li key={journal.journalKind + index}>
               <strong>{journal.journalKind === 'REFUND' && order.state === 'SIMULATED_REFUND'
                 ? 'Simulated refund' : detailsLabels[journal.journalKind]} · {money(journal.amountPaise)}</strong>
               <span>Debit {journal.debitAccount} · Credit {journal.creditAccount}</span>
@@ -272,5 +338,6 @@ export function DemoOrders() {
         </>}
       </section>}
     </div>}
+    {workspace && <SettlementReports testMode={testMode}/>}
   </div>;
 }
