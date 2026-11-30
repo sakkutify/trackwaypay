@@ -24,9 +24,9 @@ function Invoke-Render($path, $method = 'Get', $body = $null) {
     Invoke-RestMethod @options
 }
 
-function Confirm-Ci([string]$sha) {
+function Confirm-Ci([string]$sha, [string]$branch) {
     if ($sha -cnotmatch '^[0-9a-f]{40}$') { throw 'Use a full commit SHA.' }
-    $runsJson = & $GitHubCli run list --repo $GitHubRepository --commit $sha --event push --limit 8 `
+    $runsJson = & $GitHubCli run list --repo $GitHubRepository --branch $branch --commit $sha --event push --limit 8 `
         --json databaseId,workflowName,headSha,status,conclusion
     if ($LASTEXITCODE -ne 0) { throw 'Could not verify GitHub CI.' }
     $run = ($runsJson | ConvertFrom-Json) | Where-Object { $_.workflowName -ceq 'TrackwayPay CI' -and $_.headSha -ceq $sha } |
@@ -65,7 +65,23 @@ if ($Action -eq 'Deploy') {
     if ($service.repo -cne ('https://github.com/' + $GitHubRepository)) {
         throw 'The Render service is backed by a different repository.'
     }
-    Confirm-Ci $Revision
+    $branch = $service.branch
+    if ([string]::IsNullOrWhiteSpace($branch)) { throw 'The Render service has no integration branch.' }
+    $branchRef = ($branch.Split('/') | ForEach-Object { [Uri]::EscapeDataString($_) }) -join '/'
+    $branchHead = & $GitHubCli api "repos/$GitHubRepository/git/ref/heads/$branchRef" --jq '.object.sha'
+    if ($LASTEXITCODE -ne 0 -or $branchHead -cnotmatch '^[0-9a-f]{40}$') {
+        throw 'Could not resolve the integration branch on GitHub.'
+    }
+    if ([string]::IsNullOrWhiteSpace($Revision)) { $Revision = $branchHead }
+    if ($Revision -cnotmatch '^[0-9a-f]{40}$') { throw 'Use a full commit SHA.' }
+    if ($Revision -cne $branchHead) {
+        $relation = & $GitHubCli api "repos/$GitHubRepository/compare/$Revision...$branchHead" --jq '.status'
+        if ($LASTEXITCODE -ne 0 -or $relation -cne 'ahead') {
+            throw "The selected revision has not been merged into $branch."
+        }
+    }
+    Confirm-Ci $Revision $branch
+    Write-Host "Releasing $Revision from $branch"
     $deploy = Invoke-Render "$servicePath/deploys" 'Post' @{ commitId = $Revision }
 } else {
     if ($DeployId -cnotmatch '^dep-[a-z0-9]+$') { throw 'Specify the previous stable deploy ID.' }

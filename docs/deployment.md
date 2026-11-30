@@ -70,14 +70,18 @@ and run:
 ./gradlew --no-daemon clean check bootJar
 ```
 
-After review, choose the revision whose push checks passed. Set `RENDER_API_KEY` in the release shell,
-authenticate GitHub CLI, and set `$serviceId` to the Render app service ID. The release script verifies
-the exact revision's backend and Compose checks before it asks Render to create the Gradle build and
-deploy it:
+Merge approved feature PRs into the Render service's integration branch
+(`codex/trackwaypay-cloud` for the sandbox). Each merge runs CI. When ready to ship the accumulated
+features, set `RENDER_API_KEY` in the release shell, authenticate GitHub CLI, and set `$serviceId` to the
+Render app service ID. The release command snapshots the integration branch's current commit, verifies
+its backend and Compose push checks, then asks Render to build and deploy that exact commit:
 
 ```powershell
-$release = ./scripts/render-release.ps1 -Action Deploy -ServiceId $serviceId -Revision (git rev-parse HEAD)
+$release = ./scripts/render-release.ps1 -Action Deploy -ServiceId $serviceId
 ```
+
+To select an earlier release cutoff, add `-Revision <full-commit-sha>`. That commit must already be in
+the integration branch and have passing push checks on that branch.
 
 The current Render workspace creates the build as part of that explicit deploy. Record the returned
 deploy ID after public health, merchant sign-in and test payment smoke checks pass. Render keeps the
