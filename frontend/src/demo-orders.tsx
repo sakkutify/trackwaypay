@@ -195,10 +195,12 @@ export function DemoOrders() {
       setActionError('Enter a refund amount within the available balance.');
       return;
     }
-    if (refundRequest.current?.orderId !== selected || refundRequest.current.amountPaise !== amountPaise) {
-      refundRequest.current = { orderId: selected, amountPaise, key: crypto.randomUUID() };
-    }
-    submitPartial(amountPaise, refundRequest.current.key);
+    const previous = refundRequest.current;
+    const request = previous && previous.orderId === selected && previous.amountPaise === amountPaise
+      ? previous
+      : { orderId: selected, amountPaise, key: crypto.randomUUID() };
+    refundRequest.current = request;
+    submitPartial(request.amountPaise, request.key);
   }
 
   function simulatePartial(id: string) {
