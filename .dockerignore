@@ -1,4 +1,8 @@
 *
-!pom.xml
+!gradlew
+!settings.gradle
+!build.gradle
+!gradle
+!gradle/**
 !src
 !src/**
