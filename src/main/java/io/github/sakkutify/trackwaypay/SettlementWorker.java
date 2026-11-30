@@ -25,6 +25,7 @@ class SettlementWorker {
     static final String TOPIC = "trackwaypay.payment-captured.v1";
 
     @Bean
+    @ConditionalOnProperty(name = "trackwaypay.settlement.create-topic", havingValue = "true", matchIfMissing = true)
     NewTopic settlementsTopic() {
         return TopicBuilder.name(TOPIC).partitions(3).replicas(1).build();
     }

@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
-  Activity, BookOpen, Check, ChevronRight, CircleHelp, CreditCard, Landmark, LogOut,
+  Activity, BookOpen, Check, ChevronRight, CircleHelp, CreditCard, Landmark, Link2, LogOut,
   Plus, RefreshCw, Search, Webhook, X,
 } from 'lucide-react';
 
@@ -14,12 +14,14 @@ import type { Notification, Operation, Outcome, PaymentDetails, PaymentInput, Pa
 import { Brand } from './brand';
 import { Landing } from './landing';
 import { DashboardOverview } from './dashboard-overview';
+import { DemoOrders } from './demo-orders';
 import { PageScene } from './page-scene';
 import './styles.css';
 import './dashboard.css';
 
-type View = 'Payments' | 'Settlements' | 'Ledger';
+type View = 'Payment Links' | 'Payments' | 'Settlements' | 'Ledger';
 const navigation = [
+  { title: 'Payment Links', icon: Link2 },
   { title: 'Payments', icon: CreditCard },
   { title: 'Settlements', icon: Landmark },
   { title: 'Ledger', icon: BookOpen },
@@ -211,7 +213,7 @@ function PaymentPanel({ details, notifications, close, onAction, onRefresh }: {
 }
 
 function Dashboard() {
-  const [view, setView] = useState<View>('Payments');
+  const [view, setView] = useState<View>('Payment Links');
   const [items, setItems] = useState<PaymentSummary[]>([]);
   const [selected, setSelected] = useState<string>();
   const [details, setDetails] = useState<PaymentDetails>();
@@ -338,18 +340,19 @@ function Dashboard() {
     <main>
       <header className="page-header">
         <div>
-          <div className="heading-group"><h1>{view}</h1><span className="sandbox"><span/> Sandbox</span></div>
-          <p className="workspace-caption">{view === 'Payments' ? 'Track payments from authorization to settlement.'
+          <div className="heading-group"><h1>{view}</h1>{view !== 'Payment Links' && <span className="sandbox"><span/> Sandbox</span>}</div>
+          <p className="workspace-caption">{view === 'Payment Links' ? 'Create Razorpay payment links and share them with customers.' : view === 'Payments' ? 'Track payments from authorization to settlement.'
             : view === 'Settlements' ? 'See which captured payments are pending or settled.'
               : 'Explore the ledger entries posted for each payment.'}</p>
         </div>
-        <button className="primary create-payment" onClick={() => setCreating(true)}><Plus size={18}/> Create payment</button>
+        {view !== 'Payment Links' && <button className="primary create-payment" onClick={() => setCreating(true)}><Plus size={18}/> Create payment</button>}
       </header>
       <nav className="workspace-nav" aria-label="Merchant workspace">
         {navigation.map(({ title, icon: Icon }) =>
           <button type="button" key={title} className={title === view ? 'nav-active' : ''} aria-current={title === view ? 'page' : undefined}
             onClick={() => changeView(title)}><Icon size={18} aria-hidden="true"/>{title}</button>)}
       </nav>
+      {view === 'Payment Links' ? <DemoOrders/> : <>
       {view === 'Payments' && <DashboardOverview items={items} loading={loading} unavailable={loading || (!!error && !items.length)} money={money}/>}
       <div className={'content' + (selected ? ' has-panel' : '')}>
         <section className="list" aria-label={view + ' list'}>
@@ -390,6 +393,7 @@ function Dashboard() {
           <button className="secondary" onClick={() => setSelected(undefined)}>Close</button>
         </aside>}
       </div>
+      </>}
     </main>
     {creating && <CreatePayment onClose={() => setCreating(false)}
       onCreated={id => { changeView('Payments'); setCreating(false); setSelected(id); void refresh(); }}/>}

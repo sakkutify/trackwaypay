@@ -1,0 +1,57 @@
+{
+  "realm": "trackwaypay",
+  "enabled": true,
+  "sslRequired": "all",
+  "loginTheme": "trackwaypay",
+  "registrationAllowed": false,
+  "bruteForceProtected": true,
+  "clients": [
+    {
+      "clientId": "trackwaypay-dashboard",
+      "name": "TrackwayPay Dashboard",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "${TRACKWAYPAY_PUBLIC_ORIGIN}/dashboard"
+      ],
+      "webOrigins": [
+        "${TRACKWAYPAY_PUBLIC_ORIGIN}"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${TRACKWAYPAY_PUBLIC_ORIGIN}/"
+      },
+      "protocolMappers": [
+        {
+          "name": "TrackwayPay API audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "trackwaypay-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "sakkutify",
+      "firstName": "Demo",
+      "lastName": "Merchant",
+      "email": "demo-merchant@example.com",
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${TRACKWAYPAY_MERCHANT_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

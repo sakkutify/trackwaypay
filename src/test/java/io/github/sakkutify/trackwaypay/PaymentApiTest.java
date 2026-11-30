@@ -68,7 +68,7 @@ class PaymentApiTest {
         }
     }
 
-    private static String token(UUID owner) {
+    static String token(UUID owner) {
         Instant now = Instant.now();
         JwtClaimsSet claims = JwtClaimsSet.builder().subject(owner.toString()).issuedAt(now)
                 .expiresAt(now.plusSeconds(120)).build();

@@ -1,0 +1,15 @@
+{$TRACKWAYPAY_PUBLIC_HOST} {
+	respond /api/demo-store/* 404
+	reverse_proxy dashboard:8080
+}
+
+{$TRACKWAYPAY_AUTH_HOST} {
+	@auth path /realms/trackwaypay/* /resources/*
+	handle @auth {
+		reverse_proxy keycloak:8080 {
+			header_up X-Forwarded-Port 443
+			header_up -X-Forwarded-Prefix
+		}
+	}
+	respond 404
+}
