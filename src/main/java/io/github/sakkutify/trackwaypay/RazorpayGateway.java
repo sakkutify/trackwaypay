@@ -145,6 +145,11 @@ final class RazorpayGateway {
                 Map.of("amount", amount, "speed", "normal"), key);
     }
 
+    JsonNode partialRefund(String paymentId, long amount, UUID operationId) {
+        return call("POST", "payments/" + providerId(paymentId, "pay_") + "/refund",
+                Map.of("amount", amount, "speed", "normal", "receipt", operationId.toString()), operationId.toString());
+    }
+
     JsonNode refund(String paymentId, String refundId) {
         return get("payments/" + providerId(paymentId, "pay_") + "/refunds/" + providerId(refundId, "rfnd_"));
     }

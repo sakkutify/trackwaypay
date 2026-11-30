@@ -48,3 +48,16 @@
 .demo-order-form .demo-whatsapp-check { display: flex; align-items: start; gap: 8px; }
 .demo-order-form .demo-whatsapp-check input { width: auto; min-height: 0; margin: 3px 0 0; flex: none; }
 .demo-whatsapp-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
+
+.reconciliation-panel { display: grid; gap: 12px; padding: 20px; min-width: 0; }
+.reconciliation-fields {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px; border: 0; margin: 0; padding: 0; min-width: 0;
+}
+.reconciliation-fields label { display: grid; gap: 6px; }
+.reconciliation-csv { grid-column: 1 / -1; }
+.reconciliation-input {
+  width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--field); color: var(--input-ink); padding: 9px 10px; font: inherit;
+}
+.reconciliation-fields button { justify-self: start; }

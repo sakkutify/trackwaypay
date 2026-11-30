@@ -119,3 +119,28 @@ Register Razorpay's Live Mode webhook at `/api/razorpay/live-webhook` for the ev
 Payment links are scoped by environment. Only the listed merchants can
 access Live Mode payment links. Live payment links support provider refunds and exclude test simulations.
 The other dashboard tabs still show the existing TrackwayPay simulator.
+
+## Partial refunds and settlement reconciliation
+
+For a captured payment link, open the order and choose **Refund a custom amount**. Each request has
+its own idempotency key and reserves the requested amount until Razorpay confirms or definitively
+rejects it. An unconfirmed submission can be retried from the same order. Signed webhooks and
+**Refresh provider status** update the pending operation. The ledger posts the amount once on
+confirmation. A rejected Test Mode request also offers an explicitly labeled sandbox simulation.
+
+In **Settlement reconciliation**, select Razorpay or the TrackwayPay simulator and choose the UTC report
+window. Paste a normalized CSV with the header below. Amounts are positive integer paise. Use the
+gross payment or refund amount before settlement fees. Use Razorpay payment/refund IDs for Razorpay
+and the payment UUID for the simulator.
+
+```csv
+kind,reference,amount_paise
+PAYMENT,pay_example123,100000
+REFUND,rfnd_example123,30000
+```
+
+The comparison lists exact matches, amount differences, items missing from either side and recently
+booked items still within a two-day settlement window. It reads the merchant's ledger and excludes
+simulated Razorpay refunds from provider matching. The simulator is a second sandbox source.
+This comparison uses manually supplied reports. An external gateway can be added by integrating its
+payment records and mapping its settlement exports into the same report format.

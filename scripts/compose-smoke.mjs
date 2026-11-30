@@ -90,3 +90,25 @@ const result = await read();
 assert.deepEqual(result.timeline.map(event => event.status), ['AUTHORIZED', 'CAPTURED', 'SETTLED', 'REFUNDED']);
 assert.deepEqual(result.ledger.map(posting => posting.journalKind), ['CAPTURE', 'CAPTURE', 'SETTLEMENT', 'SETTLEMENT', 'REFUND', 'REFUND']);
 console.log('Compose demo passed: OIDC, merchant isolation, idempotent capture, Kafka settlement, refund, balanced ledger and signed receipts.');
+const reportTime = new Date();
+const dateAt = days => new Date(reportTime.getTime() + days * 86400000).toISOString().slice(0, 10);
+const compareReport = (token, lines) => fetch(dashboard + '/api/demo-orders/reconciliation', {
+  method: 'POST',
+  headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ source: 'SIMULATOR', from: dateAt(-1), until: dateAt(1), lines })
+});
+const reportLines = [
+  { kind: 'PAYMENT', reference: payment.id, amountPaise: order.amountPaise },
+  { kind: 'REFUND', reference: payment.id, amountPaise: order.amountPaise - 1 }
+];
+const compared = await compareReport(first, reportLines);
+assert.equal(compared.status, 200);
+const findings = (await compared.json()).filter(row => row.reference === payment.id);
+assert.equal(findings.find(row => row.kind === 'PAYMENT')?.status, 'MATCHED');
+assert.equal(findings.find(row => row.kind === 'REFUND')?.status, 'AMOUNT_MISMATCH');
+const foreignReport = await compareReport(second, [reportLines[0]]);
+assert.equal(foreignReport.status, 200);
+const foreignFinding = (await foreignReport.json()).find(row => row.reference === payment.id);
+assert.equal(foreignFinding?.status, 'MISSING_IN_LEDGER');
+assert.equal(foreignFinding?.ledgerPaise, null);
+console.log('Settlement report passed: payment match, refund discrepancy and merchant scoping.');

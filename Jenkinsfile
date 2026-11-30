@@ -33,11 +33,11 @@ pipeline {
                 TRACKWAYPAY_DB_PASSWORD = 'trackwaypay-local'
             }
             steps {
-                sh 'mvn -B -ntp clean verify'
+                sh 'sh ./gradlew --no-daemon clean check'
             }
             post {
                 always {
-                    junit allowEmptyResults: true, testResults: 'target/surefire-reports/TEST-*.xml'
+                    junit allowEmptyResults: true, testResults: 'build/test-results/test/TEST-*.xml'
                 }
             }
         }

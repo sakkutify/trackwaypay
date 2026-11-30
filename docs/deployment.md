@@ -56,3 +56,43 @@ Complete the [release verification](#release-verification) with the hosted demo 
 2. Deploy the dashboard, API, worker and infrastructure. Verify sign-in and fresh-session access over HTTPS.
 3. Run the workflow using one sandbox payment. Confirm the same authorization and capture keys are safe to retry, Kafka settlement posts once, refund appears in the ledger, and webhook delivery is recorded.
 4. Compare the hosted benchmark with the local baseline. Report the environment, configured load, observed HTTP requests/sec, captured payments/sec, p99 latency, error rate and dropped iterations. Kafka settlement throughput requires a separate measurement from capture.
+## Gradle build releases on Render
+
+Both application images build with the checked-in Gradle wrapper and Java 21. The cloud image also
+bundles the production React dashboard. The Keycloak service has its own deployment.
+
+Keep Render automatic deploys off. GitHub pushes run **TrackwayPay CI**, which exercises the backend
+against PostgreSQL and Redis and performs the full Docker Compose functional test. For the same
+backend checks from a shell, start a test database and Redis, configure the connection variables,
+and run:
+
+```text
+./gradlew --no-daemon clean check bootJar
+```
+
+Merge approved feature PRs into the Render service's integration branch
+(`codex/trackwaypay-cloud` for the sandbox). Each merge runs CI. When ready to ship the accumulated
+features, set `RENDER_API_KEY` in the release shell, authenticate GitHub CLI, and set `$serviceId` to the
+Render app service ID. The release command snapshots the integration branch's current commit, verifies
+its backend and Compose push checks, then asks Render to build and deploy that exact commit:
+
+```powershell
+$release = ./scripts/render-release.ps1 -Action Deploy -ServiceId $serviceId
+```
+
+To select an earlier release cutoff, add `-Revision <full-commit-sha>`. That commit must already be in
+the integration branch and have passing push checks on that branch.
+
+The current Render workspace creates the build as part of that explicit deploy. Record the returned
+deploy ID after public health, merchant sign-in and test payment smoke checks pass. Render keeps the
+artifact for recent successful deploys. Roll back to a known stable deploy ID to reuse its artifact:
+
+```powershell
+./scripts/render-release.ps1 -Action Rollback -ServiceId $serviceId -DeployId $stableDeployId
+```
+
+The managed PostgreSQL database keeps its current data and migrations across application rollbacks.
+Keep migrations compatible with the preceding application artifact.
+
+[Render deploy API](https://api-docs.render.com/reference/create-deploy) ·
+[Render artifact rollbacks](https://render.com/docs/rollbacks)

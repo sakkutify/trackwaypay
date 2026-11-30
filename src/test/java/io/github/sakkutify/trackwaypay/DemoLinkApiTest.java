@@ -9,6 +9,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -248,6 +250,109 @@ class DemoLinkApiTest {
                 "whatsapp", Map.of("mobile", mobile, "customerName", name, "consent", consent)));
     }
 
+    @Test
+    void reservesPartialRefundBalanceAndPostsOnceOnSignedConfirmation() throws Exception {
+        String id = captureForReconciliation("partial-refund");
+        String path = API + "/" + id;
+        String key = UUID.randomUUID().toString();
+        var first = call("POST", path + "/refunds", merchant, key, "{\"amountPaise\":3000}", 200);
+        var operation = first.path("refunds").get(0);
+        assertThat(operation.path("state").asText()).isEqualTo("PENDING");
+        assertThat(first.path("refundablePaise").asLong()).isEqualTo(7000);
+        call("POST", path + "/refunds", merchant, UUID.randomUUID().toString(), "{\"amountPaise\":8000}", 409);
+        call("POST", path + "/refunds", merchant, key, "{\"amountPaise\":3001}", 409);
+        call("POST", path + "/refund", merchant, null, null, 409);
+        var replay = call("POST", path + "/refunds", merchant, key, "{\"amountPaise\":3000}", 200);
+        assertThat(replay.path("refunds")).isEqualTo(first.path("refunds"));
+
+        Link link = PROVIDER.links.get("tw_" + id.replace("-", ""));
+        String operationId = operation.path("id").asText();
+        String paid = JSON.writeValueAsString(Map.of("event", "refund.processed", "payload",
+                Map.of("refund", Map.of("entity", customRefund(link, operationId, 3000, "processed")))));
+        webhook(UUID.randomUUID().toString(), paid, sign(paid), 204);
+        webhook(UUID.randomUUID().toString(), paid, sign(paid), 204);
+        var confirmed = assertState(path, "PAID");
+        assertThat(confirmed.path("refunds").get(0).path("state").asText()).isEqualTo("PROCESSED");
+        assertThat(confirmed.path("refundablePaise").asLong()).isEqualTo(7000);
+        assertThat(confirmed.path("ledger").valueStream().map(row -> row.path("amountPaise").asLong()))
+                .containsExactly(10000L, 3000L);
+        var report = List.of(Map.of("kind", "REFUND", "reference", operation.path("providerId").asText(), "amountPaise", 3000));
+        assertThat(compare("RAZORPAY", report).valueStream().filter(row -> row.path("kind").asText().equals("REFUND"))
+                .map(row -> row.path("status").asText())).containsExactly("MATCHED");
+
+        var remainder = call("POST", path + "/refunds", merchant, UUID.randomUUID().toString(),
+                "{\"amountPaise\":7000}", 200).path("refunds").get(1);
+        String finalEvent = JSON.writeValueAsString(Map.of("event", "refund.processed", "payload", Map.of(
+                "refund", Map.of("entity", customRefund(link, remainder.path("id").asText(), 7000, "processed")))));
+        webhook(UUID.randomUUID().toString(), finalEvent, sign(finalEvent), 204);
+        assertThat(assertState(path, "REFUNDED").path("ledger").valueStream()
+                .map(row -> row.path("amountPaise").asLong())).containsExactly(10000L, 3000L, 7000L);
+    }
+
+    @Test
+    void labelsRejectedPartialRefundSimulationAndExcludesItFromProviderMatching() throws Exception {
+        String path = API + "/" + captureForReconciliation("sandbox-refund-rejected");
+        var rejected = call("POST", path + "/refunds", merchant, UUID.randomUUID().toString(),
+                "{\"amountPaise\":3000}", 200);
+        var operation = rejected.path("refunds").get(0);
+        assertThat(operation.path("state").asText()).isEqualTo("REJECTED");
+        String simulate = path + "/refunds/" + operation.path("id").asText() + "/simulate";
+        call("POST", simulate, merchant, null, null, 200);
+        var details = call("POST", simulate, merchant, null, null, 200);
+        assertThat(details.path("refundablePaise").asLong()).isEqualTo(7000);
+        assertThat(details.path("ledger").valueStream().map(row -> row.path("journalKind").asText()))
+                .containsExactly("PAYMENT", "SIMULATED_PARTIAL_REFUND");
+        assertThat(compare("RAZORPAY", List.of()).valueStream().map(row -> row.path("kind").asText()))
+                .containsExactly("PAYMENT");
+    }
+
+    @Test
+    void comparesReportsPerGatewayAndDistinguishesAmountMissingAndTimingBreaks() throws Exception {
+        String old = captureForReconciliation("old");
+        String recent = captureForReconciliation("recent");
+        String found = captureForReconciliation("found");
+        jdbc.sql("UPDATE demo_link_journals SET posted_at = now() - interval '3 days' WHERE order_id = ?")
+                .param(UUID.fromString(old)).update();
+        String foundReference = PROVIDER.links.get("tw_" + found.replace("-", "")).payment("captured").get("id").toString();
+        var merchantId = jdbc.sql("SELECT merchant_id FROM demo_link_orders WHERE id = ?").param(UUID.fromString(recent))
+                .query(UUID.class).single();
+        var simulated = UUID.randomUUID();
+        jdbc.sql("INSERT INTO payments (id, order_reference, amount_paise, status, merchant_id) VALUES (?, ?, 9000, 'SETTLED', ?)")
+                .params(simulated, "fixture-settlement", merchantId).update();
+        jdbc.sql("""
+                INSERT INTO ledger_journals (payment_id, amount_paise, debit_account, credit_account, kind)
+                VALUES (?, 9000, 'Cash', 'Clearing', 'SETTLEMENT')
+                """).param(simulated).update();
+        var report = List.of(Map.of("kind", "PAYMENT", "reference", foundReference, "amountPaise", 9999),
+                Map.of("kind", "PAYMENT", "reference", "pay_report_only", "amountPaise", 10000));
+        assertThat(compare("RAZORPAY", report).valueStream().map(row -> row.path("status").asText()))
+                .containsExactlyInAnyOrder("AMOUNT_MISMATCH", "MISSING_IN_LEDGER", "AWAITING_SETTLEMENT", "MISSING_IN_REPORT");
+        assertThat(compare("SIMULATOR", List.of(Map.of("kind", "PAYMENT", "reference", simulated.toString(), "amountPaise", 9000)))
+                .valueStream().map(row -> row.path("status").asText())).containsExactly("MATCHED");
+    }
+
+    private JsonNode compare(String source, List<?> rows) throws Exception {
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        String body = JSON.writeValueAsString(Map.of("source", source, "from", today.minusDays(5).toString(),
+                "until", today.plusDays(1).toString(), "lines", rows));
+        return call("POST", API + "/reconciliation", merchant, null, body, 200);
+    }
+
+    private String captureForReconciliation(String reference) throws Exception {
+        String id = call("POST", API, merchant, UUID.randomUUID().toString(), order(reference, 10000), 201)
+                .path("order").path("id").asText();
+        Link row = PROVIDER.links.get("tw_" + id.replace("-", ""));
+        String paid = JSON.writeValueAsString(Map.of("event", "payment_link.paid", "payload", Map.of(
+                "payment_link", Map.of("entity", row.link("paid")), "payment", Map.of("entity", row.payment("captured")))));
+        webhook(UUID.randomUUID().toString(), paid, sign(paid), 204);
+        return id;
+    }
+
+    private static Map<String, Object> customRefund(Link link, String receipt, long amount, String status) {
+        return Map.of("id", "rfnd_" + receipt.replace("-", ""), "payment_id", "pay_" + link.suffix(),
+                "amount", amount, "currency", "INR", "status", status, "receipt", receipt);
+    }
+
     private JsonNode assertState(String path, String state) throws Exception {
         JsonNode detail = call("GET", path, merchant, null, null, 200);
         assertThat(detail.path("order").path("state").asText()).isEqualTo(state);
@@ -359,6 +464,16 @@ class DemoLinkApiTest {
                         return;
                     }
                     String key = request.getRequestHeaders().getFirst("X-Refund-Idempotency");
+                    JsonNode input = JSON.readTree(request.getRequestBody());
+                    String receipt = input.path("receipt").asText("");
+                    if (!receipt.isBlank()) {
+                        if (!receipt.equals(key)) {
+                            reply(request, 400, Map.of("error", "Missing operation key"));
+                        } else {
+                            reply(request, 200, customRefund(link, receipt, input.path("amount").asLong(), "pending"));
+                        }
+                        return;
+                    }
                     if (key != null && refundKeys.putIfAbsent(key, true) == null) refunds.incrementAndGet();
                     reply(request, key == null ? 400 : 200, link.refund("pending"));
                 } else {
