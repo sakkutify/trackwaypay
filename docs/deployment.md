@@ -58,37 +58,37 @@ Complete the [release verification](#release-verification) with the hosted demo 
 4. Compare the hosted benchmark with the local baseline. Report the environment, configured load, observed HTTP requests/sec, captured payments/sec, p99 latency, error rate and dropped iterations. Kafka settlement throughput requires a separate measurement from capture.
 ## Gradle build releases on Render
 
-The app images run the checked-in Gradle wrapper on Java 21. `Dockerfile.cloud` also bundles the
-production React dashboard. The existing Keycloak service is deployed independently.
+Both application images build with the checked-in Gradle wrapper and Java 21. The cloud image also
+bundles the production React dashboard. The Keycloak service has its own deployment.
 
-Push the release revision to `release-gradle`. The push runs **TrackwayPay CI**, which exercises the
-backend against PostgreSQL and Redis and runs the full Docker Compose smoke test. The Gradle wrapper
-can also run the backend integration tests from a shell with the test database and Redis configured:
+Keep Render automatic deploys off. GitHub pushes run **TrackwayPay CI**, which exercises the backend
+against PostgreSQL and Redis and performs the full Docker Compose functional test. For the same
+backend checks from a shell, start a test database and Redis, configure the connection variables,
+and run:
 
 ```text
 ./gradlew --no-daemon clean check bootJar
 ```
 
-Keep the Render service's automatic deployments off. Set `RENDER_API_KEY` in your release shell
-and authenticate GitHub CLI. Set `$serviceId` and `$sourceId` to the app service and its linked Docker
-Build Source. After CI passes, use the release script to build the tested revision and promote its
-returned build ID:
+After review, choose the revision whose push checks passed. Set `RENDER_API_KEY` in the release shell,
+authenticate GitHub CLI, and set `$serviceId` to the Render app service ID. The release script verifies
+the exact revision's backend and Compose checks before it asks Render to create the Gradle build and
+deploy it:
 
 ```powershell
-$release = ./scripts/render-release.ps1 -Action Build -ServiceId $serviceId -BuildSourceId $sourceId -Revision (git rev-parse HEAD)
-./scripts/render-release.ps1 -Action Deploy -ServiceId $serviceId -BuildSourceId $sourceId -BuildId $release.buildId
+$release = ./scripts/render-release.ps1 -Action Deploy -ServiceId $serviceId -Revision (git rev-parse HEAD)
 ```
 
-After deployment, verify public health, merchant sign-in and a test payment link. Record the build ID
-and deploy ID together once those checks pass. To restore that release later, use its successful
-deploy ID. Render restores the original artifact, including the build ID for Build Source deployments.
+The current Render workspace creates the build as part of that explicit deploy. Record the returned
+deploy ID after public health, merchant sign-in and test payment smoke checks pass. Render keeps the
+artifact for recent successful deploys. Roll back to a known stable deploy ID to reuse its artifact:
 
 ```powershell
 ./scripts/render-release.ps1 -Action Rollback -ServiceId $serviceId -DeployId $stableDeployId
 ```
 
-Keep database migrations compatible with the previous release. Although the app artifact rolls back,
-the managed PostgreSQL database keeps its current data and migrations.
+The managed PostgreSQL database keeps its current data and migrations across application rollbacks.
+Keep migrations compatible with the preceding application artifact.
 
-[Render build and promotion API](https://api-docs.render.com/reference/create-deploy) ·
+[Render deploy API](https://api-docs.render.com/reference/create-deploy) ·
 [Render artifact rollbacks](https://render.com/docs/rollbacks)

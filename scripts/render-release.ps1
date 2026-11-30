@@ -1,11 +1,9 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Build', 'Deploy', 'Rollback')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Deploy', 'Rollback')][string]$Action,
     [Parameter(Mandatory)][ValidatePattern('^srv-[a-z0-9]+$')][string]$ServiceId,
-    [string]$BuildSourceId,
     [string]$Revision,
-    [string]$BuildId,
     [string]$DeployId,
     [string]$GitHubRepository = 'sakkutify/trackwaypay',
     [string]$GitHubCli = 'gh'
@@ -63,31 +61,12 @@ function Wait-ForRender($path, [scriptblock]$ReadStatus, [string]$success, [stri
 
 $service = Invoke-Render $servicePath
 if ($service.autoDeploy -ne 'no' -and $service.autoDeployTrigger -ne 'off') { throw 'Disable automatic deploys first.' }
-if ($Action -ne 'Rollback') {
-    if ($BuildSourceId -cnotmatch '^[a-z0-9]+-[a-z0-9]+$') { throw 'Specify a Render build source ID.' }
-    $sourcePath = "/build-sources/$BuildSourceId"
-    $source = Invoke-Render $sourcePath
-    if ($source.ownerId -ne $service.ownerId -or $source.git.runtime -ne 'docker') {
-        throw 'The Docker build source must belong to the same Render workspace as the service.'
+if ($Action -eq 'Deploy') {
+    if ($service.repo -cne ('https://github.com/' + $GitHubRepository)) {
+        throw 'The Render service is backed by a different repository.'
     }
-    if ($Action -eq 'Build') {
-        Confirm-Ci $Revision
-        $result = Invoke-Render "$sourcePath/builds" 'Post' @{}
-        $build = Wait-ForRender "$sourcePath/builds/$($result.id)" { param($item) $item.buildRun.status } `
-            'succeeded' @('created', 'inProgress')
-        if ($build.buildRun.commitId -cne $Revision) {
-            throw 'Render built a different revision. This build was not deployed.'
-        }
-        [pscustomobject]@{ buildId = $build.id; commit = $Revision; status = $build.buildRun.status }
-        return
-    }
-
-    if ($BuildId -cnotmatch '^[a-z0-9]+-[a-z0-9]+$') { throw 'Specify a successful build ID.' }
-    if ($service.buildSourceId -cne $BuildSourceId) { throw 'Link the service to the specified build source before promoting.' }
-    $build = Invoke-Render "$sourcePath/builds/$BuildId"
-    if ($build.buildRun.status -ne 'succeeded') { throw 'The selected build did not succeed.' }
-    Confirm-Ci $build.buildRun.commitId
-    $deploy = Invoke-Render "$servicePath/deploys" 'Post' @{ buildId = $BuildId }
+    Confirm-Ci $Revision
+    $deploy = Invoke-Render "$servicePath/deploys" 'Post' @{ commitId = $Revision }
 } else {
     if ($DeployId -cnotmatch '^dep-[a-z0-9]+$') { throw 'Specify the previous stable deploy ID.' }
     $previous = Invoke-Render "$servicePath/deploys/$DeployId"
@@ -99,7 +78,7 @@ if ($Action -ne 'Rollback') {
 
 $live = Wait-ForRender "$servicePath/deploys/$($deploy.id)" { param($item) $item.status } 'live' `
     @('created', 'queued', 'build_in_progress', 'pre_deploy_in_progress', 'update_in_progress')
-if ($Action -eq 'Deploy' -and $live.buildId -cne $BuildId) { throw 'Render did not promote the requested build ID.' }
+if ($Action -eq 'Deploy' -and $live.commit.id -cne $Revision) { throw 'Render did not deploy the tested revision.' }
 if ($Action -eq 'Rollback') {
     if (($previous.buildId -and $live.buildId -cne $previous.buildId) -or
             ($previous.commit.id -and $live.commit.id -cne $previous.commit.id)) {
