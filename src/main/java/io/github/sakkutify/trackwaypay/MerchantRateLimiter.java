@@ -38,10 +38,20 @@ class MerchantRateLimiter {
     }
 
     void reserve(UUID merchantId) {
+        reserve("trackwaypay:payment-writes:v1:" + merchantId, limit, windowMillis,
+                "Merchant payment write limit exceeded");
+    }
+
+    void reserveSharedDemoLinks() {
+        reserve("trackwaypay:public-demo-link-requests:v1", 30, Duration.ofMinutes(1).toMillis(),
+                "Public demo link limit exceeded");
+    }
+
+    private void reserve(String redisKey, long maximum, long window, String exceededMessage) {
         Long count;
         try {
-            count = redis.execute(RESERVE, List.of("trackwaypay:payment-writes:v1:" + merchantId),
-                    Long.toString(windowMillis));
+            count = redis.execute(RESERVE, List.of(redisKey),
+                    Long.toString(window));
         } catch (DataAccessException exception) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "Payment write limiter unavailable", exception);
@@ -49,8 +59,8 @@ class MerchantRateLimiter {
         if (count == null) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Payment write limiter unavailable");
         }
-        if (count > limit) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Merchant payment write limit exceeded");
+        if (count > maximum) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, exceededMessage);
         }
     }
 }

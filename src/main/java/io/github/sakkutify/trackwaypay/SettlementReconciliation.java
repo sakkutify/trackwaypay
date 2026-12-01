@@ -17,7 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 final class SettlementReconciliation {
-    enum Source { RAZORPAY, SIMULATOR }
+    enum Source { RAZORPAY, CASHFREE, SIMULATOR }
     enum Kind { PAYMENT, REFUND }
     enum Status { MATCHED, AMOUNT_MISMATCH, AWAITING_SETTLEMENT, MISSING_IN_REPORT, MISSING_IN_LEDGER }
 
@@ -59,12 +59,12 @@ final class SettlementReconciliation {
         var references = imported.isEmpty() ? List.of("") : imported.keySet().stream().map(Key::reference).distinct().toList();
         List<Expected> entries = jdbc.sql("""
                 SELECT kind, reference, amount_paise, booked_at FROM (
-                """ + (report.source() == Source.RAZORPAY ? RAZORPAY_LEDGER : SIMULATOR_LEDGER) + """
+                """ + (report.source() == Source.SIMULATOR ? SIMULATOR_LEDGER : GATEWAY_LEDGER) + """
                 ) entries
                 WHERE reference IS NOT NULL AND booked_at < :until
                   AND (booked_at >= :start OR reference IN (:references))
                 ORDER BY booked_at, kind, reference LIMIT 1001
-                """).param("merchant", merchant).param("mode", gateway.mode().name()).param("start", start)
+                """).param("merchant", merchant).param("mode", gateway.mode().name()).param("gateway", report.source().name()).param("start", start)
                 .param("until", cutoff).param("references", references).query(Expected.class).list();
         if (entries.size() > MAX_LINES) throw invalid("Use a shorter window with fewer ledger entries");
 
@@ -88,18 +88,19 @@ final class SettlementReconciliation {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, reason);
     }
 
-    private static final String RAZORPAY_LEDGER = """
+    private static final String GATEWAY_LEDGER = """
             SELECT CASE WHEN j.journal_kind = 'PAYMENT' THEN 'PAYMENT' ELSE 'REFUND' END AS kind,
-                   CASE WHEN j.journal_kind = 'PAYMENT' THEN o.provider_payment_id ELSE o.provider_refund_id END AS reference,
+                   CASE WHEN o.gateway = 'CASHFREE' THEN substring(o.provider_payment_id FROM 5)
+                        WHEN j.journal_kind = 'PAYMENT' THEN o.provider_payment_id ELSE o.provider_refund_id END AS reference,
                    j.amount_paise, CASE WHEN j.journal_kind = 'REFUND' THEN o.refunded_at ELSE j.posted_at END AS booked_at
             FROM demo_link_journals j JOIN demo_link_orders o ON o.id = j.order_id
-            WHERE o.merchant_id = :merchant AND o.mode = :mode
+            WHERE o.merchant_id = :merchant AND o.mode = :mode AND o.gateway = :gateway
               AND (j.journal_kind = 'PAYMENT' OR (j.journal_kind = 'REFUND' AND o.refunded_at IS NOT NULL))
             UNION ALL
-            SELECT 'REFUND', r.provider_id, j.amount_paise, j.posted_at
+            SELECT 'REFUND', CASE WHEN o.gateway = 'CASHFREE' THEN substring(r.provider_id FROM 5) ELSE r.provider_id END, j.amount_paise, j.posted_at
             FROM demo_link_refund_journals j JOIN demo_link_refunds r ON r.id = j.refund_id
                 JOIN demo_link_orders o ON o.id = r.order_id
-            WHERE o.merchant_id = :merchant AND o.mode = :mode AND r.state = 'PROCESSED'
+            WHERE o.merchant_id = :merchant AND o.mode = :mode AND o.gateway = :gateway AND r.state = 'PROCESSED'
             """;
 
     private static final String SIMULATOR_LEDGER = """
