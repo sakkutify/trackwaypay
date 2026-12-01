@@ -1,11 +1,15 @@
 package io.github.sakkutify.trackwaypay;
 
 import java.io.IOException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -31,25 +35,37 @@ class DemoLinkController {
     private final RazorpayGateway gateway;
     private final MerchantRateLimiter limiter;
     private final PaymentLinkWhatsApp whatsapp;
+    private final CashfreeGateway cashfree;
     private final ObjectMapper json;
     private final SettlementReconciliation reconciliation;
+    private final boolean publicDemoSignup;
 
     DemoLinkController(DemoLinkOrders orders, RazorpayGateway gateway, MerchantRateLimiter limiter,
-                       ObjectMapper json, PaymentLinkWhatsApp whatsapp, SettlementReconciliation reconciliation) {
+                       ObjectMapper json, PaymentLinkWhatsApp whatsapp, SettlementReconciliation reconciliation, CashfreeGateway cashfree,
+                       @Value("${trackwaypay.demo.signup-enabled:false}") boolean publicDemoSignup) {
         this.orders = orders;
         this.gateway = gateway;
         this.limiter = limiter;
         this.json = json;
         this.whatsapp = whatsapp;
+        this.cashfree = cashfree;
         this.reconciliation = reconciliation;
+        this.publicDemoSignup = publicDemoSignup && gateway.testMode();
     }
 
-    record CreateOrder(String orderReference, long amountPaise, PaymentLinkWhatsApp.Request whatsapp) {}
-    record Workspace(boolean enabled, RazorpayGateway.Mode mode, List<DemoLinkOrders.Summary> orders) {}
+    record CreateOrder(String orderReference, long amountPaise, PaymentLinkWhatsApp.Request whatsapp, DemoLinkOrders.Gateway gateway) {}
+    record Workspace(boolean enabled, RazorpayGateway.Mode mode, boolean razorpayEnabled, boolean cashfreeEnabled, List<DemoLinkOrders.Summary> orders) {}
+
+    record DemoConfig(boolean signupEnabled) {}
+
+    @GetMapping("/api/demo-config")
+    DemoConfig demoConfig() {
+        return new DemoConfig(publicDemoSignup);
+    }
 
     @GetMapping("/api/demo-orders")
     Workspace list(@AuthenticationPrincipal Jwt jwt) {
-        return new Workspace(gateway.enabled(), gateway.mode(),
+        return new Workspace(gateway.enabled() || orders.cashfreeEnabled(), gateway.mode(), gateway.enabled(), orders.cashfreeEnabled(),
                 orders.list(PaymentController.merchantId(jwt)));
     }
 
@@ -62,14 +78,17 @@ class DemoLinkController {
     @ResponseStatus(HttpStatus.CREATED)
     DemoLinkOrders.Details create(@AuthenticationPrincipal Jwt jwt, @RequestHeader("Idempotency-Key") UUID key,
                                  @RequestBody CreateOrder input) {
-        return orders.create(reserve(jwt), key, input.orderReference(), input.amountPaise(), whatsapp.validate(input.whatsapp()));
+        var provider = input.gateway() == null ? DemoLinkOrders.Gateway.RAZORPAY : input.gateway();
+        UUID merchant = reserve(jwt);
+        if (publicDemoSignup) limiter.reserveSharedDemoLinks();
+        return orders.create(merchant, key, input.orderReference(), input.amountPaise(), whatsapp.validate(input.whatsapp()), provider);
     }
 
     @PostMapping("/api/demo-orders/reconciliation")
     List<SettlementReconciliation.Finding> reconcile(@AuthenticationPrincipal Jwt jwt,
                                                      @RequestBody SettlementReconciliation.Report report) {
-        if (!gateway.testMode() && report.source() == SettlementReconciliation.Source.SIMULATOR) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Simulator reports are available in Test Mode");
+        if (!gateway.testMode() && report.source() != SettlementReconciliation.Source.RAZORPAY) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The selected reports are available in Test Mode");
         }
         return reconciliation.compare(reserve(jwt), report);
     }
@@ -135,6 +154,32 @@ class DemoLinkController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid Razorpay webhook event");
         }
         orders.acceptEvent(eventId, event);
+    }
+
+    @PostMapping(path = "/api/cashfree/test-webhook", consumes = "application/json")
+    @ResponseStatus(HttpStatus.OK)
+    void cashfreeWebhook(@RequestHeader("x-webhook-timestamp") String timestamp,
+                         @RequestHeader("x-webhook-signature") String signature,
+                         HttpServletRequest request) throws IOException {
+        orders.requireCashfree();
+        byte[] body = request.getInputStream().readNBytes(MAX_WEBHOOK_BYTES + 1);
+        if (body.length > MAX_WEBHOOK_BYTES) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
+        if (!timestamp.matches("[0-9]{10,16}") || !signature.matches("[A-Za-z0-9+/]{43}=")
+                || !WebhookSignature.matchesCashfree(cashfree.webhookSecret(), timestamp, body, signature)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Cashfree webhook signature");
+        }
+        try {
+            JsonNode event = json.readTree(body);
+            if (event == null || !event.isObject() || !event.path("type").isString() || !event.path("data").isObject()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid Cashfree webhook event");
+            }
+            String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(body));
+            orders.acceptCashfreeEvent(digest, event);
+        } catch (JacksonException malformed) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid Cashfree webhook body");
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException("Webhook digest unavailable", unavailable);
+        }
     }
 
     private UUID reserve(Jwt jwt) {

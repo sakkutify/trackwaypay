@@ -15,7 +15,7 @@ async function until(check, message, timeout = 75000) {
   throw new Error(message);
 }
 
-async function login(username, password) {
+async function login(username, password, createAccount = false) {
   const verifier = randomBytes(32).toString('base64url');
   const state = randomUUID();
   const authorization = new URL(issuer + '/protocol/openid-connect/auth');
@@ -26,14 +26,36 @@ async function login(username, password) {
   });
   const page = await fetch(authorization);
   assert.equal(page.status, 200);
-  const cookies = page.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ');
-  const form = (await page.text()).match(/<form[^>]*id="kc-form-login"[^>]*action="([^"]+)"/);
-  assert.ok(form, 'Keycloak login form');
+  const cookies = new Map();
+  const rememberCookies = response => {
+    for (const cookie of response.headers.getSetCookie()) {
+      const value = cookie.split(';', 1)[0];
+      cookies.set(value.slice(0, value.indexOf('=')), value);
+    }
+  };
+  const sessionCookies = () => [...cookies.values()].join('; ');
+  rememberCookies(page);
+  let html = await page.text();
+  if (createAccount) {
+    const register = html.match(/href="([^"]*\/login-actions\/registration[^"]*)"/);
+    assert.ok(register, 'Keycloak registration link');
+    const registration = new URL(register[1].replaceAll('&amp;', '&'), issuer);
+    assert.equal(registration.origin, new URL(issuer).origin);
+    const registrationPage = await fetch(registration, { headers: { Cookie: sessionCookies() } });
+    assert.equal(registrationPage.status, 200);
+    rememberCookies(registrationPage);
+    html = await registrationPage.text();
+  }
+  const formId = createAccount ? 'kc-register-form' : 'kc-form-login';
+  const form = html.match(new RegExp('<form[^>]*id="' + formId + '"[^>]*action="([^"]+)"'));
+  assert.ok(form, 'Keycloak account form');
   const action = form[1].replaceAll('&amp;', '&');
   assert.equal(new URL(action).origin, new URL(issuer).origin);
   const signedIn = await fetch(action, {
-    method: 'POST', redirect: 'manual', headers: { Cookie: cookies, Origin: new URL(issuer).origin },
-    body: new URLSearchParams({ username, password, credentialId: '' })
+    method: 'POST', redirect: 'manual', headers: { Cookie: sessionCookies(), Origin: new URL(issuer).origin },
+    body: new URLSearchParams(createAccount
+      ? { username, password, 'password-confirm': password, firstName: 'Demo', lastName: 'Visitor', email: username + '@example.net' }
+      : { username, password, credentialId: '' })
   });
   assert.equal(signedIn.status, 302);
   const callback = new URL(signedIn.headers.get('location'));
@@ -55,7 +77,10 @@ await until(async () => (await fetch(dashboard + '/api/payments')).status === 40
 assert.match(await (await fetch(dashboard)).text(), /<div id="root"><\/div>/);
 
 const first = await login('merchant-a', 'trackwaypay-local-a');
-const second = await login('merchant-b', 'trackwaypay-local-b');
+const demoConfig = await fetch(dashboard + '/api/demo-config');
+assert.equal(demoConfig.status, 200);
+assert.equal((await demoConfig.json()).signupEnabled, true);
+const second = await login('visitor-' + randomUUID().slice(0, 8), 'Trackway-demo-fixture!123', true);
 const authorizationKey = randomUUID();
 const order = { orderReference: 'compose-' + authorizationKey.slice(0, 8), amountPaise: 100000 };
 const request = (path, token, options = {}) => fetch(dashboard + '/api/payments' + path, {
@@ -89,7 +114,7 @@ await until(async () => {
 const result = await read();
 assert.deepEqual(result.timeline.map(event => event.status), ['AUTHORIZED', 'CAPTURED', 'SETTLED', 'REFUNDED']);
 assert.deepEqual(result.ledger.map(posting => posting.journalKind), ['CAPTURE', 'CAPTURE', 'SETTLEMENT', 'SETTLEMENT', 'REFUND', 'REFUND']);
-console.log('Compose demo passed: OIDC, merchant isolation, idempotent capture, Kafka settlement, refund, balanced ledger and signed receipts.');
+console.log('Compose demo passed: OIDC sign-in and signup, merchant isolation, idempotent capture, Kafka settlement, refund, balanced ledger and signed receipts.');
 const reportTime = new Date();
 const dateAt = days => new Date(reportTime.getTime() + days * 86400000).toISOString().slice(0, 10);
 const compareReport = (token, lines) => fetch(dashboard + '/api/demo-orders/reconciliation', {

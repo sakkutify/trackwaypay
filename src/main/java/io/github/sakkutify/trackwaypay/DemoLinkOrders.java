@@ -21,6 +21,8 @@ import tools.jackson.databind.JsonNode;
 final class DemoLinkOrders {
     private static final Logger LOG = LoggerFactory.getLogger(DemoLinkOrders.class);
 
+    enum Gateway { RAZORPAY, CASHFREE }
+
     enum State {
         LINK_PENDING, AWAITING_PAYMENT, FAILED, PAID, EXPIRED, CANCELLED, REFUND_PENDING, REFUNDED, REFUND_FAILED,
         REFUND_UNAVAILABLE, SIMULATED_REFUND;
@@ -30,17 +32,17 @@ final class DemoLinkOrders {
         }
     }
 
-    record Order(UUID id, UUID merchantId, String orderReference, long amountPaise, State state,
+    record Order(UUID id, UUID merchantId, String orderReference, long amountPaise, State state, Gateway gateway,
                  String providerLinkId, String providerOrderId, String providerPaymentId, String providerRefundId,
                  String checkoutUrl, OffsetDateTime createdAt, OffsetDateTime paidAt, OffsetDateTime refundedAt,
                  OffsetDateTime simulatedSettlementAt) {
         Summary summary() {
-            return new Summary(id, orderReference, amountPaise, state, state.unpaid() ? checkoutUrl : null,
+            return new Summary(id, orderReference, amountPaise, state, gateway, state.unpaid() ? checkoutUrl : null,
                     createdAt, paidAt, refundedAt, simulatedSettlementAt);
         }
     }
 
-    record Summary(UUID id, String orderReference, long amountPaise, State state, String checkoutUrl,
+    record Summary(UUID id, String orderReference, long amountPaise, State state, Gateway gateway, String checkoutUrl,
                    OffsetDateTime createdAt, OffsetDateTime paidAt, OffsetDateTime refundedAt,
                    OffsetDateTime simulatedSettlementAt) {}
     record Event(String eventType, OffsetDateTime occurredAt) {}
@@ -60,11 +62,13 @@ final class DemoLinkOrders {
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
     private final RazorpayGateway gateway;
+    private final CashfreeGateway cashfree;
 
-    DemoLinkOrders(JdbcClient jdbc, PlatformTransactionManager manager, RazorpayGateway gateway) {
+    DemoLinkOrders(JdbcClient jdbc, PlatformTransactionManager manager, RazorpayGateway gateway, CashfreeGateway cashfree) {
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(manager);
         this.gateway = gateway;
+        this.cashfree = cashfree;
     }
 
     List<Summary> list(UUID merchant) {
@@ -91,14 +95,22 @@ final class DemoLinkOrders {
                     WHERE r.order_id = ? ORDER BY posted_at, journal_kind
                     """).params(id, id).query(Journal.class).list();
             var refunds = partialRefunds(id);
+            var displayRefunds = order.gateway() == Gateway.CASHFREE ? refunds.stream()
+                    .map(refund -> new Refund(refund.id(), refund.requestKey(), refund.amountPaise(), refund.state(),
+                            displayProviderId(order, refund.providerId()), refund.createdAt(), refund.completedAt()))
+                    .toList() : refunds;
             String receipt = order.paidAt() == null ? null : (gateway.testMode() ? "TW-TEST-" : "TW-") + id.toString().substring(0, 8);
-            return new Details(order.summary(), events, journals, receipt, null, refunds, remaining(order, refunds), order.providerPaymentId());
+            return new Details(order.summary(), events, journals, receipt, null, displayRefunds, remaining(order, refunds), displayProviderId(order, order.providerPaymentId()));
         });
     }
 
     Details create(UUID merchant, UUID key, String reference, long amount, PaymentLinkWhatsApp.Recipient recipient) {
+        return create(merchant, key, reference, amount, recipient, Gateway.RAZORPAY);
+    }
+
+    Details create(UUID merchant, UUID key, String reference, long amount, PaymentLinkWhatsApp.Recipient recipient, Gateway provider) {
         gateway.requireMerchant(merchant);
-        gateway.requireEnabled();
+        requireEnabled(provider);
         if (reference == null || reference.isBlank() || reference.strip().length() > 100
                 || reference.codePoints().anyMatch(Character::isISOControl) || amount < 100 || amount > 10_000_000) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter an order reference and an amount from ₹1 to ₹1,00,000");
@@ -108,9 +120,9 @@ final class DemoLinkOrders {
         UUID id = tx.execute(status -> {
             UUID newId = UUID.randomUUID();
             if (jdbc.sql("""
-                    INSERT INTO demo_link_orders (id, merchant_id, idempotency_key, order_reference, amount_paise, mode, state)
-                    VALUES (?, ?, ?, ?, ?, ?, 'LINK_PENDING') ON CONFLICT DO NOTHING
-                    """).params(newId, merchant, key, normalized, amount, gateway.mode().name()).update() == 1) {
+                    INSERT INTO demo_link_orders (id, merchant_id, idempotency_key, order_reference, amount_paise, mode, gateway, state)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'LINK_PENDING') ON CONFLICT DO NOTHING
+                    """).params(newId, merchant, key, normalized, amount, gateway.mode().name(), provider.name()).update() == 1) {
                 event(newId, "ORDER_CREATED");
                 return newId;
             }
@@ -118,7 +130,7 @@ final class DemoLinkOrders {
                     SELECT * FROM demo_link_orders WHERE merchant_id = ? AND mode = ? AND (idempotency_key = ? OR order_reference = ?)
                     ORDER BY CASE WHEN idempotency_key = ? THEN 0 ELSE 1 END LIMIT 1
                     """).params(merchant, gateway.mode().name(), key, normalized, key).query(Order.class).single();
-            if (!existing.orderReference().equals(normalized) || existing.amountPaise() != amount) {
+            if (!existing.orderReference().equals(normalized) || existing.amountPaise() != amount || existing.gateway() != provider) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "This request or order reference already has different details");
             }
             return existing.id();
@@ -130,12 +142,14 @@ final class DemoLinkOrders {
     }
 
     Details synchronize(UUID merchant, UUID id) {
-        gateway.requireEnabled();
         Order order = owned(merchant, id, false);
+        requireEnabled(order.gateway());
         refreshFromProvider(order);
         for (Refund refund : partialRefunds(id)) {
             if (refund.state() == RefundState.PENDING) {
-                JsonNode update = gateway.refund(order.providerPaymentId(), refund.providerId());
+                JsonNode update = order.gateway() == Gateway.CASHFREE
+                        ? cashfree.getRefund(order.providerOrderId(), refund.id())
+                        : gateway.refund(order.providerPaymentId(), refund.providerId());
                 tx.executeWithoutResult(status -> applyPartialRefund(owned(merchant, id, true), update));
             }
         }
@@ -146,6 +160,12 @@ final class DemoLinkOrders {
         if (order.providerLinkId() == null) {
             ensureLink(order);
         } else if (order.state().unpaid()) {
+            if (order.gateway() == Gateway.CASHFREE) {
+                var snapshot = cashfree.observe(providerReference(order.id()));
+                tx.executeWithoutResult(status -> applyLink(owned(order.merchantId(), order.id(), true),
+                        snapshot.link(), snapshot.payment()));
+                return;
+            }
             JsonNode link = gateway.link(order.providerLinkId());
             String providerOrderId = link.path("order_id").asText("");
             JsonNode payment = null;
@@ -171,15 +191,16 @@ final class DemoLinkOrders {
 
     @Scheduled(initialDelayString = "PT30S", fixedDelayString = "PT20S")
     void reconcileRecentOrders() {
-        if (!gateway.enabled()) return;
+        if (!gateway.enabled() && !cashfreeEnabled()) return;
         List<Order> candidates = jdbc.sql("""
                 SELECT * FROM demo_link_orders WHERE mode = ? AND provider_link_id IS NOT NULL
+                  AND ((gateway = 'RAZORPAY' AND ?) OR (gateway = 'CASHFREE' AND ?))
                   AND created_at > now() - interval '1 day'
                   AND (state IN ('AWAITING_PAYMENT', 'FAILED')
                        OR (state = 'REFUND_PENDING' AND provider_refund_id IS NOT NULL))
                   AND (last_provider_check_at IS NULL OR last_provider_check_at < now() - interval '45 seconds')
                 ORDER BY last_provider_check_at NULLS FIRST, created_at LIMIT 2
-                """).param(gateway.mode().name()).query(Order.class).list();
+                """).params(gateway.mode().name(), gateway.enabled(), cashfreeEnabled()).query(Order.class).list();
         for (Order order : candidates) {
             int claimed = jdbc.sql("""
                     UPDATE demo_link_orders SET last_provider_check_at = now() WHERE id = ?
@@ -190,12 +211,16 @@ final class DemoLinkOrders {
             try {
                 refreshFromProvider(order);
             } catch (ResponseStatusException failure) {
-                LOG.warn("Razorpay status refresh for order {} returned {}", order.id(), failure.getStatusCode());
+                LOG.warn("Gateway status refresh for order {} returned {}", order.id(), failure.getStatusCode());
             }
         }
     }
 
     Details refund(UUID merchant, UUID id) {
+        Order requested = owned(merchant, id, false);
+        if (requested.gateway() == Gateway.CASHFREE) {
+            return partialRefund(merchant, id, id, requested.amountPaise());
+        }
         gateway.requireEnabled();
         Order order = tx.execute(status -> {
             Order locked = owned(merchant, id, true);
@@ -250,7 +275,7 @@ final class DemoLinkOrders {
             }
             if (order.simulatedSettlementAt() != null) return;
             jdbc.sql("UPDATE demo_link_orders SET simulated_settlement_at = now() WHERE id = ?").param(id).update();
-            journal(order, "SIMULATED_SETTLEMENT", "Demo cash", "Test gateway clearing");
+            journal(order, "SIMULATED_SETTLEMENT", "Demo cash", clearingAccount(order));
             event(id, "SIMULATED_SETTLEMENT");
         });
         return details(merchant, id);
@@ -277,17 +302,17 @@ final class DemoLinkOrders {
                     if (!providerReference.matches("tw_[0-9a-f]{32}")) return;
                     UUID id = UUID.fromString(providerReference.substring(3).replaceFirst(
                             "(.{8})(.{4})(.{4})(.{4})(.{12})", "$1-$2-$3-$4-$5"));
-                    jdbc.sql("SELECT * FROM demo_link_orders WHERE id = ? AND mode = ? FOR UPDATE").params(id, gateway.mode().name())
+                    jdbc.sql("SELECT * FROM demo_link_orders WHERE id = ? AND mode = ? AND gateway = 'RAZORPAY' FOR UPDATE").params(id, gateway.mode().name())
                             .query(Order.class).optional().ifPresent(order -> applyLink(order, link, payment));
                 }
                 case "payment.failed" -> {
                     String orderId = payment.path("order_id").asText("");
                     if (orderId.isBlank()) return;
-                    jdbc.sql("SELECT * FROM demo_link_orders WHERE provider_order_id = ? AND mode = ? FOR UPDATE").params(orderId, gateway.mode().name())
+                    jdbc.sql("SELECT * FROM demo_link_orders WHERE provider_order_id = ? AND mode = ? AND gateway = 'RAZORPAY' FOR UPDATE").params(orderId, gateway.mode().name())
                             .query(Order.class).optional().ifPresent(order -> failedAttempt(order, payment));
                 }
                 case "refund.created", "refund.processed", "refund.failed" -> {
-                    jdbc.sql("SELECT * FROM demo_link_orders WHERE provider_payment_id = ? AND mode = ? FOR UPDATE")
+                    jdbc.sql("SELECT * FROM demo_link_orders WHERE provider_payment_id = ? AND mode = ? AND gateway = 'RAZORPAY' FOR UPDATE")
                             .params(refund.path("payment_id").asText(), gateway.mode().name())
                             .query(Order.class).optional().ifPresent(order -> {
                                 if (!applyPartialRefund(order, refund) && partialRefunds(order.id()).stream().noneMatch(Refund::reservesFunds)) {
@@ -300,15 +325,64 @@ final class DemoLinkOrders {
         });
     }
 
+    void acceptCashfreeEvent(String eventId, JsonNode body) {
+        JsonNode data = body.path("data");
+        switch (body.path("type").asText()) {
+            case "PAYMENT_LINK_EVENT" -> {
+                String reference = data.path("link_id").asText("");
+                if (!reference.matches("tw_[0-9a-f]{32}")) return;
+                UUID id = UUID.fromString(reference.substring(3).replaceFirst(
+                        "(.{8})(.{4})(.{4})(.{4})(.{12})", "$1-$2-$3-$4-$5"));
+                var existing = jdbc.sql("SELECT * FROM demo_link_orders WHERE id = ? AND mode = 'TEST' AND gateway = 'CASHFREE'")
+                        .param(id).query(Order.class).optional();
+                if (existing.isEmpty() || !existing.get().state().unpaid() || cashfreeEventReceived(eventId)) return;
+                var snapshot = cashfree.observe(reference);
+                tx.executeWithoutResult(transaction -> {
+                    if (!recordCashfreeEvent(eventId)) return;
+                    applyLink(owned(existing.get().merchantId(), id, true), snapshot.link(), snapshot.payment());
+                });
+            }
+            case "REFUND_STATUS_WEBHOOK" -> {
+                JsonNode refund = data.path("refund");
+                if (!refund.isObject()) return;
+                tx.executeWithoutResult(transaction -> {
+                    if (!recordCashfreeEvent(eventId)) return;
+                    jdbc.sql("""
+                            SELECT * FROM demo_link_orders WHERE provider_order_id = ? AND mode = 'TEST'
+                              AND gateway = 'CASHFREE' FOR UPDATE
+                            """).param(cashfree.orderKey(refund)).query(Order.class).optional()
+                            .ifPresent(order -> applyPartialRefund(order, cashfree.normalizeRefund(refund)));
+                });
+            }
+            default -> { }
+        }
+    }
+
+    private boolean cashfreeEventReceived(String eventId) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM demo_link_webhook_inbox
+                               WHERE mode = 'TEST' AND gateway = 'CASHFREE' AND event_id = ?)
+                """).param(eventId).query(Boolean.class).single();
+    }
+
+    private boolean recordCashfreeEvent(String eventId) {
+        return jdbc.sql("""
+                INSERT INTO demo_link_webhook_inbox(mode, gateway, event_id) VALUES ('TEST', 'CASHFREE', ?)
+                ON CONFLICT DO NOTHING
+                """).param(eventId).update() == 1;
+    }
+
     private void ensureLink(Order order) {
         if (order.providerLinkId() != null) return;
         String reference = providerReference(order.id());
-        JsonNode existing = gateway.findLink(reference);
+        JsonNode existing = findLink(order, reference);
         if (existing == null) {
             try {
-                existing = gateway.createLink(reference, order.orderReference(), order.amountPaise());
+                existing = order.gateway() == Gateway.CASHFREE
+                        ? cashfree.createLink(reference, order.orderReference(), order.amountPaise(), order.id())
+                        : gateway.createLink(reference, order.orderReference(), order.amountPaise());
             } catch (ResponseStatusException ambiguous) {
-                existing = gateway.findLink(reference);
+                existing = findLink(order, reference);
                 if (existing == null) throw ambiguous;
             }
         }
@@ -317,7 +391,7 @@ final class DemoLinkOrders {
     }
 
     private void applyLink(Order order, JsonNode link, JsonNode payment) {
-        String linkId = RazorpayGateway.providerId(link.path("id").asText(), "plink_");
+        String linkId = validateProviderId(order, link.path("id").asText(), "plink_");
         if (!providerReference(order.id()).equals(link.path("reference_id").asText())
                 || order.amountPaise() != link.path("amount").asLong(-1)
                 || !"INR".equals(link.path("currency").asText())
@@ -325,11 +399,11 @@ final class DemoLinkOrders {
             throw RazorpayGateway.providerUnavailable();
         }
         String checkout = link.path("short_url").asText(order.checkoutUrl());
-        requireCheckoutUrl(checkout);
+        requireCheckoutUrl(order, checkout);
         String providerOrderId = link.path("order_id").asText("");
         if (providerOrderId.isBlank() && payment != null) providerOrderId = payment.path("order_id").asText("");
         if (!providerOrderId.isBlank()) {
-            RazorpayGateway.providerId(providerOrderId, "order_");
+            validateProviderId(order, providerOrderId, "order_");
             if (order.providerOrderId() != null && !providerOrderId.equals(order.providerOrderId())) {
                 throw RazorpayGateway.providerUnavailable();
             }
@@ -358,7 +432,7 @@ final class DemoLinkOrders {
     }
 
     private void paid(Order order, JsonNode payment, String providerOrderId) {
-        String paymentId = RazorpayGateway.providerId(payment.path("id").asText(), "pay_");
+        String paymentId = validateProviderId(order, payment.path("id").asText(), "pay_");
         if (providerOrderId.isBlank() || !providerOrderId.equals(payment.path("order_id").asText())
                 || payment.path("amount").asLong(-1) != order.amountPaise()
                 || !"INR".equals(payment.path("currency").asText())) {
@@ -371,7 +445,7 @@ final class DemoLinkOrders {
         jdbc.sql("UPDATE demo_link_orders SET provider_payment_id = ?, paid_at = now() WHERE id = ?")
                 .params(paymentId, order.id()).update();
         transition(order, State.PAID);
-        journal(order, "PAYMENT", clearingAccount(), proceedsAccount());
+        journal(order, "PAYMENT", clearingAccount(order), proceedsAccount());
     }
 
     private void failedAttempt(Order order, JsonNode payment) {
@@ -392,7 +466,7 @@ final class DemoLinkOrders {
     }
 
     Details partialRefund(UUID merchant, UUID orderId, UUID key, long amount) {
-        gateway.requireEnabled();
+        requireEnabled(owned(merchant, orderId, false).gateway());
         if (amount < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a refund amount in paise");
         Refund refund = tx.execute(status -> {
             Order order = owned(merchant, orderId, true);
@@ -418,7 +492,9 @@ final class DemoLinkOrders {
         if (refund.state() == RefundState.SUBMITTING) {
             try {
                 var order = owned(merchant, orderId, false);
-                JsonNode update = gateway.partialRefund(order.providerPaymentId(), amount, refund.id());
+                JsonNode update = order.gateway() == Gateway.CASHFREE
+                        ? cashfree.createRefund(order.providerOrderId(), amount, refund.id())
+                        : gateway.partialRefund(order.providerPaymentId(), amount, refund.id());
                 tx.executeWithoutResult(status -> {
                     if (!applyPartialRefund(owned(merchant, orderId, true), update)) throw RazorpayGateway.providerUnavailable();
                 });
@@ -458,12 +534,13 @@ final class DemoLinkOrders {
                 .filter(row -> id.equals(row.providerId()) || receipt.equals(row.id().toString())).findFirst().orElse(null);
         if (match == null) return false;
         if (!order.providerPaymentId().equals(update.path("payment_id").asText())
+                || (order.gateway() == Gateway.CASHFREE && !order.providerOrderId().equals(update.path("order_id").asText()))
                 || update.path("amount").asLong(-1) != match.amountPaise()
                 || !"INR".equals(update.path("currency").asText())
                 || (match.providerId() != null && !match.providerId().equals(id))) {
             throw RazorpayGateway.providerUnavailable();
         }
-        RazorpayGateway.providerId(id, "rfnd_");
+        validateProviderId(order, id, "rfnd_");
         if (match.state() != RefundState.SUBMITTING && match.state() != RefundState.PENDING) return true;
         var next = switch (update.path("status").asText()) {
             case "processed" -> RefundState.PROCESSED;
@@ -486,7 +563,7 @@ final class DemoLinkOrders {
                 INSERT INTO demo_link_refund_journals(refund_id, amount_paise, debit_account, credit_account)
                 VALUES (?, ?, ?, ?)
                 """).params(refund.id(), refund.amountPaise(), proceedsAccount(),
-                    order.simulatedSettlementAt() == null ? clearingAccount() : "Demo cash").update();
+                    order.simulatedSettlementAt() == null ? clearingAccount(order) : "Demo cash").update();
         event(order.id(), state == RefundState.SIMULATED ? "PARTIAL_REFUND_SIMULATED" : "PARTIAL_REFUND_PROCESSED");
         long confirmed = partialRefunds(order.id()).stream().filter(row -> row.state() == RefundState.PROCESSED)
                 .mapToLong(Refund::amountPaise).sum();
@@ -519,10 +596,41 @@ final class DemoLinkOrders {
 
     private void refundJournal(Order order) {
         journal(order, "REFUND", proceedsAccount(),
-                order.simulatedSettlementAt() == null ? clearingAccount() : "Demo cash");
+                order.simulatedSettlementAt() == null ? clearingAccount(order) : "Demo cash");
     }
 
-    private String clearingAccount() {
+    boolean cashfreeEnabled() {
+        return gateway.testMode() && cashfree.enabled();
+    }
+
+    void requireCashfree() {
+        requireEnabled(Gateway.CASHFREE);
+    }
+
+    private void requireEnabled(Gateway provider) {
+        if (provider == Gateway.RAZORPAY) {
+            gateway.requireEnabled();
+        } else {
+            requireTestMode();
+            cashfree.requireEnabled();
+        }
+    }
+
+    private JsonNode findLink(Order order, String reference) {
+        return order.gateway() == Gateway.CASHFREE ? cashfree.findLink(reference) : gateway.findLink(reference);
+    }
+
+    private static String validateProviderId(Order order, String value, String prefix) {
+        return order.gateway() == Gateway.CASHFREE
+                ? CashfreeGateway.validateProviderId(value, prefix) : RazorpayGateway.providerId(value, prefix);
+    }
+
+    private static String displayProviderId(Order order, String id) {
+        return id != null && order.gateway() == Gateway.CASHFREE ? id.substring(4) : id;
+    }
+
+    private String clearingAccount(Order order) {
+        if (order.gateway() == Gateway.CASHFREE) return "Cashfree test clearing";
         return gateway.testMode() ? "Test gateway clearing" : "Razorpay clearing";
     }
 
@@ -558,7 +666,7 @@ final class DemoLinkOrders {
         return "tw_" + id.toString().replace("-", "");
     }
 
-    private static void requireCheckoutUrl(String value) {
+    private static void requireCheckoutUrl(Order order, String value) {
         URI url;
         try {
             url = URI.create(value == null ? "" : value);
@@ -566,8 +674,9 @@ final class DemoLinkOrders {
             throw RazorpayGateway.providerUnavailable();
         }
         String host = url.getHost();
-        if (!"https".equals(url.getScheme()) || url.getUserInfo() != null || url.getPort() != -1
-                || host == null || !(host.equals("rzp.io") || host.endsWith(".razorpay.com"))) {
+        boolean allowed = order.gateway() == Gateway.CASHFREE ? "payments-test.cashfree.com".equals(host)
+                : host != null && (host.equals("rzp.io") || host.endsWith(".razorpay.com"));
+        if (!"https".equals(url.getScheme()) || url.getUserInfo() != null || url.getPort() != -1 || !allowed) {
             throw RazorpayGateway.providerUnavailable();
         }
     }

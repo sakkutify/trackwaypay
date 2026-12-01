@@ -1,6 +1,7 @@
 package io.github.sakkutify.trackwaypay;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLDecoder;
@@ -11,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -54,8 +56,11 @@ class DemoLinkApiTest {
     private static final String WA_MOBILE = "+919876543210";
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final ProviderStub PROVIDER = new ProviderStub();
+    private static final String CASHFREE_SECRET = "cashfree-sandbox-fixture-secret";
+    private static final CashfreeStub CASHFREE = new CashfreeStub();
 
     @Autowired private JdbcClient jdbc;
+    @Autowired private CashfreeGateway cashfree;
     @Autowired private PlatformTransactionManager transactions;
     @LocalServerPort private int port;
     private final HttpClient http = HttpClient.newHttpClient();
@@ -71,6 +76,13 @@ class DemoLinkApiTest {
 
             @Bean
         @Primary
+        CashfreeGateway cashfreeFixture(ObjectMapper json) {
+            return new CashfreeGateway(json, CASHFREE.url(), "cashfree-test-id", CASHFREE_SECRET,
+                    "https://trackwaypay.example/api/cashfree/test-webhook");
+        }
+
+        @Bean
+        @Primary
         MerchantRateLimiter demoOrderLimiter(StringRedisTemplate redis) {
             return new MerchantRateLimiter(redis, 60, Duration.ofMinutes(1)) {
                 @Override void reserve(UUID merchantId) {}
@@ -81,6 +93,7 @@ class DemoLinkApiTest {
     @AfterAll
     static void stopProvider() {
         PROVIDER.server.stop(0);
+        CASHFREE.server.stop(0);
     }
 
     @Test
@@ -210,14 +223,14 @@ class DemoLinkApiTest {
         String reference = "WA-" + merchantId.toString().substring(0, 8);
         UUID key = UUID.randomUUID();
         var testGateway = new RazorpayGateway(JSON, PROVIDER.url(), "rzp_test_Fixture", "fake-secret", WEBHOOK_SECRET);
-        var testOrders = new DemoLinkOrders(jdbc, transactions, testGateway);
+        var testOrders = new DemoLinkOrders(jdbc, transactions, testGateway, cashfree);
         var testWhatsapp = new PaymentLinkWhatsApp(testGateway, WA_MOBILE);
         var testOrder = testOrders.create(merchantId, key, reference, 24999,
                 testWhatsapp.validate(new PaymentLinkWhatsApp.Request(WA_MOBILE, null, true)));
 
         var liveGateway = new RazorpayGateway(JSON, PROVIDER.url(), RazorpayGateway.Mode.LIVE, "rzp_live_Fixture",
                 "fake-secret", WEBHOOK_SECRET, merchantId.toString());
-        var liveOrders = new DemoLinkOrders(jdbc, transactions, liveGateway);
+        var liveOrders = new DemoLinkOrders(jdbc, transactions, liveGateway, cashfree);
         var liveWhatsapp = new PaymentLinkWhatsApp(liveGateway, "");
         var liveOrder = liveOrders.create(merchantId, key, reference, 24999,
                 liveWhatsapp.validate(new PaymentLinkWhatsApp.Request("+919876543211", "", true)));
@@ -331,6 +344,70 @@ class DemoLinkApiTest {
                 .valueStream().map(row -> row.path("status").asText())).containsExactly("MATCHED");
     }
 
+    @Test
+    void cashfreeLinksRefundsAndReportsAreIdempotentAndGatewayScoped() throws Exception {
+        String key = UUID.randomUUID().toString();
+        String body = "{\"orderReference\":\"cashfree-flow\",\"amountPaise\":24999,\"gateway\":\"CASHFREE\"}";
+        var workspace = call("GET", API, merchant, null, null, 200);
+        assertThat(workspace.path("cashfreeEnabled").asBoolean()).isTrue();
+        assertThat(call("GET", "/api/demo-config", null, null, null, 200).path("signupEnabled").asBoolean()).isFalse();
+        var created = call("POST", API, merchant, key, body, 201).path("order");
+        String id = created.path("id").asText();
+        String path = API + "/" + id;
+        assertThat(created.path("gateway").asText()).isEqualTo("CASHFREE");
+        assertThat(created.path("checkoutUrl").asText()).startsWith("https://payments-test.cashfree.com/");
+        assertThat(call("POST", API, merchant, key, body, 201).path("order").path("id").asText()).isEqualTo(id);
+        call("POST", API, merchant, key, body.replace("CASHFREE", "RAZORPAY"), 409);
+        call("GET", path, PaymentApiTest.token(UUID.randomUUID()), null, null, 404);
+
+        String reference = "tw_" + id.replace("-", "");
+        var fixture = CASHFREE.links.get(reference);
+        String payment = JSON.writeValueAsString(Map.of("type", "PAYMENT_LINK_EVENT", "data", Map.of("link_id", reference)));
+        cashfreeHook(payment, false, 401);
+        assertState(path, "AWAITING_PAYMENT");
+        CASHFREE.paid.add(reference);
+        cashfreeHook(payment, true, 200);
+        cashfreeHook(payment, true, 200);
+        var paid = assertState(path, "PAID");
+        assertThat(paid.path("providerPaymentId").asText()).isEqualTo(fixture.paymentId());
+        assertThat(paid.path("ledger").size()).isEqualTo(1);
+
+        String refundKey = UUID.randomUUID().toString();
+        String amount = "{\"amountPaise\":1001}";
+        var refund = call("POST", path + "/refunds", merchant, refundKey, amount, 200).path("refunds").get(0);
+        assertThat(refund.path("state").asText()).isEqualTo("PENDING");
+        assertThat(call("POST", path + "/refunds", merchant, refundKey, amount, 200).path("refunds").size()).isEqualTo(1);
+        call("POST", path + "/refunds", merchant, UUID.randomUUID().toString(), "{\"amountPaise\":24999}", 409);
+        String notification = JSON.writeValueAsString(Map.of("type", "REFUND_STATUS_WEBHOOK", "data",
+                Map.of("refund", fixture.refund(refund.path("id").asText(), new BigDecimal("10.01"), "SUCCESS"))));
+        cashfreeHook(notification, true, 200);
+        cashfreeHook(notification, true, 200);
+        var confirmed = assertState(path, "PAID");
+        assertThat(confirmed.path("refundablePaise").asLong()).isEqualTo(23998);
+        assertThat(confirmed.path("ledger").valueStream().map(entry -> entry.path("amountPaise").asLong()))
+                .containsExactly(24999L, 1001L);
+
+        var report = List.of(Map.of("kind", "PAYMENT", "reference", fixture.paymentId(), "amountPaise", 24999),
+                Map.of("kind", "REFUND", "reference", refund.path("providerId").asText(), "amountPaise", 1000));
+        assertThat(compare("CASHFREE", report).valueStream().map(entry -> entry.path("status").asText()))
+                .containsExactly("MATCHED", "AMOUNT_MISMATCH");
+        assertThat(compare("RAZORPAY", report).valueStream().map(entry -> entry.path("status").asText()))
+                .containsExactly("MISSING_IN_LEDGER", "MISSING_IN_LEDGER");
+    }
+
+    private void cashfreeHook(String body, boolean valid, int expected) throws Exception {
+        String timestamp = Long.toString(System.currentTimeMillis());
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(CASHFREE_SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        String signature = Base64.getEncoder().encodeToString(mac.doFinal((timestamp + body).getBytes(StandardCharsets.UTF_8)));
+        if (!valid) signature = "A".repeat(43) + "=";
+        var request = HttpRequest.newBuilder(uri("/api/cashfree/test-webhook"))
+                .header("Content-Type", "application/json").header("x-webhook-timestamp", timestamp)
+                .header("x-webhook-signature", signature).POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(expected);
+    }
+
     private JsonNode compare(String source, List<?> rows) throws Exception {
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         String body = JSON.writeValueAsString(Map.of("source", source, "from", today.minusDays(5).toString(),
@@ -405,6 +482,89 @@ class DemoLinkApiTest {
         }
         Map<String, Object> refund(String status) {
             return Map.of("id", "rfnd_" + suffix, "payment_id", "pay_" + suffix, "amount", amount, "status", status);
+        }
+    }
+
+    private record CashfreeLink(String reference, String paymentId, BigDecimal amount) {
+        String orderId() { return "order_" + reference; }
+
+        Map<String, Object> link(boolean paid) {
+            return Map.of("link_id", reference, "link_status", paid ? "PAID" : "ACTIVE", "link_currency", "INR",
+                    "link_amount", amount, "link_amount_paid", paid ? amount : 0,
+                    "link_url", "https://payments-test.cashfree.com/links/" + reference);
+        }
+
+        Map<String, Object> refund(String id, BigDecimal value, String status) {
+            return Map.of("refund_id", id, "cf_refund_id", "50001", "cf_payment_id", paymentId, "order_id", orderId(),
+                    "refund_status", status, "refund_currency", "INR", "refund_amount", value);
+        }
+    }
+
+    private static final class CashfreeStub {
+        private final HttpServer server;
+        private final Map<String, CashfreeLink> links = new ConcurrentHashMap<>();
+        private final java.util.Set<String> paid = ConcurrentHashMap.newKeySet();
+
+        CashfreeStub() {
+            try {
+                server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+                server.createContext("/pg/", this::handle);
+                server.start();
+            } catch (IOException failure) {
+                throw new ExceptionInInitializerError(failure);
+            }
+        }
+
+        URI url() {
+            return URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/pg/");
+        }
+
+        private void handle(HttpExchange request) throws IOException {
+            try (request) {
+                String path = request.getRequestURI().getPath();
+                String[] parts = path.split("/");
+                if (!"2026-01-01".equals(request.getRequestHeaders().getFirst("x-api-version"))) {
+                    ProviderStub.reply(request, 400, Map.of());
+                } else if (path.equals("/pg/links") && request.getRequestMethod().equals("POST")) {
+                    JsonNode body = JSON.readTree(request.getRequestBody());
+                    String id = body.path("link_id").asText();
+                    String key = request.getRequestHeaders().getFirst("x-idempotency-key");
+                    if (key == null || !id.equals("tw_" + key.replace("-", ""))
+                            || body.path("link_partial_payments").asBoolean(true)
+                            || body.path("link_notify").path("send_sms").asBoolean(true)) {
+                        ProviderStub.reply(request, 400, Map.of());
+                        return;
+                    }
+                    var link = links.computeIfAbsent(id, ignored -> new CashfreeLink(id, "91000001", body.path("link_amount").decimalValue()));
+                    ProviderStub.reply(request, 201, link.link(false));
+                } else if (parts.length >= 4 && "links".equals(parts[2])) {
+                    var link = links.get(parts[3]);
+                    if (link == null) {
+                        ProviderStub.reply(request, 404, Map.of());
+                    } else if (parts.length == 4) {
+                        ProviderStub.reply(request, 200, link.link(paid.contains(link.reference())));
+                    } else {
+                        ProviderStub.reply(request, 200, List.of(Map.of("link_id", link.reference(), "order_id", link.orderId(),
+                                "order_status", "PAID", "order_currency", "INR", "order_amount", link.amount())));
+                    }
+                } else if (parts.length == 5 && "orders".equals(parts[2])) {
+                    var link = links.get(parts[3].substring("order_".length()));
+                    if ("payments".equals(parts[4])) {
+                        ProviderStub.reply(request, 200, List.of(Map.of("cf_payment_id", link.paymentId(), "order_id", link.orderId(),
+                                "payment_status", "SUCCESS", "payment_currency", "INR", "payment_amount", link.amount())));
+                    } else if ("refunds".equals(parts[4])) {
+                        JsonNode body = JSON.readTree(request.getRequestBody());
+                        String receipt = body.path("refund_id").asText();
+                        if (!receipt.equals(request.getRequestHeaders().getFirst("x-idempotency-key"))) {
+                            ProviderStub.reply(request, 400, Map.of());
+                            return;
+                        }
+                        ProviderStub.reply(request, 200, link.refund(receipt, body.path("refund_amount").decimalValue(), "PENDING"));
+                    }
+                } else {
+                    ProviderStub.reply(request, 404, Map.of());
+                }
+            }
         }
     }
 

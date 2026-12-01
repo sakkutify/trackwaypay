@@ -144,3 +144,38 @@ booked items still within a two-day settlement window. It reads the merchant's l
 simulated Razorpay refunds from provider matching. The simulator is a second sandbox source.
 This comparison uses manually supplied reports. An external gateway can be added by integrating its
 payment records and mapping its settlement exports into the same report format.
+
+## Public demo signup and Cashfree Sandbox
+
+The sandbox dashboard can display a **Create demo account** button. It uses Keycloak self-registration,
+and the payment APIs use the new account's authenticated subject as the merchant identity. The shared
+demo link quota applies when public signup is enabled.
+
+For the existing hosted realm, configure SMTP and send a Keycloak test email. In **Realm settings →
+Login**, enable **User registration**, **Verify email** and **Forgot password**. Confirm any existing
+demo-user email is verified before enabling realm-wide verification. Set
+`TRACKWAYPAY_PUBLIC_DEMO_SIGNUP=true` on the Test Mode app service to show the dashboard button.
+Existing Keycloak realm imports are skipped, so apply these settings to the running realm deliberately
+after the release review. Local Compose uses a disposable realm for signup testing.
+
+Set these variables on the app service to enable Cashfree on Test Mode only:
+
+| Variable | Value |
+| --- | --- |
+| `TRACKWAYPAY_CASHFREE_SANDBOX_CLIENT_ID` | Cashfree Sandbox Client ID |
+| `TRACKWAYPAY_CASHFREE_SANDBOX_CLIENT_SECRET` | Cashfree Sandbox Client Secret |
+| `TRACKWAYPAY_CASHFREE_SANDBOX_WEBHOOK_URL` | Public HTTPS app URL followed by `/api/cashfree/test-webhook` |
+
+Register the Cashfree payment-link and refund notifications against the sandbox endpoint. New orders
+store their selected gateway. The sandbox link uses provider test customer details with notifications
+disabled. In reconciliation, use **Cashfree Sandbox** with the same normalized CSV columns as Razorpay.
+Use the Cashfree `cf_payment_id` and `cf_refund_id` as references. Sample settlement lines represent
+fixture data when the sandbox does not supply an export.
+
+Release verification includes registering a new demo account, checking merchant isolation with the
+existing account, completing a Cashfree test checkout, and exercising a partial refund and report
+comparison. Keep Cashfree disabled if the hosted sandbox smoke test has not passed.
+
+[Keycloak signup](https://www.keycloak.org/docs/latest/server_admin/index.html#_user-registration) ·
+[Cashfree links](https://www.cashfree.com/docs/api-reference/payments/latest/payment-links/create-payment-link) ·
+[Cashfree refunds](https://www.cashfree.com/docs/api-reference/payments/latest/refunds/create-refund)

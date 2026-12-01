@@ -71,6 +71,7 @@ services:
       TRACKWAYPAY_REDIS_HOST: redis
       TRACKWAYPAY_KAFKA_BOOTSTRAP: kafka:29092
       TRACKWAYPAY_WEBHOOKS_SECRET: ${TRACKWAYPAY_WEBHOOKS_SECRET:-trackwaypay-local-demo-signing-secret}
+      TRACKWAYPAY_PUBLIC_DEMO_SIGNUP: ${TRACKWAYPAY_PUBLIC_DEMO_SIGNUP:-true}
       TRACKWAYPAY_OIDC_ISSUER: ${TRACKWAYPAY_KEYCLOAK_URL:-http://localhost:8081}/realms/trackwaypay
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://keycloak:8080/realms/trackwaypay/protocol/openid-connect/certs
     depends_on:
