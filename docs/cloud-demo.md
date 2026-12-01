@@ -151,6 +151,12 @@ The sandbox dashboard can display a **Create demo account** button. It uses Keyc
 and the payment APIs use the new account's authenticated subject as the merchant identity. The shared
 demo link quota applies to Test Mode link creation, including when signup is disabled.
 
+When the hosted realm has a Google provider with alias `google`, set
+`TRACKWAYPAY_GOOGLE_DEMO_SIGNUP=true` on the Test Mode app service. The dashboard then shows
+**Create demo account with Google** and opens the Google sign-in flow. On first sign-in, Keycloak
+creates the account through its first broker login flow. The email/password registration toggle
+remains separate.
+
 For the existing hosted realm, configure SMTP and send a Keycloak test email. In **Realm settings →
 Login**, enable **User registration**, **Verify email** and **Forgot password**. Confirm any existing
 demo-user email is verified before enabling realm-wide verification. Set

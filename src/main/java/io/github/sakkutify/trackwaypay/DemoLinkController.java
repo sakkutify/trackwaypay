@@ -39,10 +39,12 @@ class DemoLinkController {
     private final ObjectMapper json;
     private final SettlementReconciliation reconciliation;
     private final boolean publicDemoSignup;
+    private final boolean googleDemoSignup;
 
     DemoLinkController(DemoLinkOrders orders, RazorpayGateway gateway, MerchantRateLimiter limiter,
                        ObjectMapper json, PaymentLinkWhatsApp whatsapp, SettlementReconciliation reconciliation, CashfreeGateway cashfree,
-                       @Value("${trackwaypay.demo.signup-enabled:false}") boolean publicDemoSignup) {
+                       @Value("${trackwaypay.demo.signup-enabled:false}") boolean publicDemoSignup,
+                       @Value("${trackwaypay.demo.google-signup-enabled:false}") boolean googleDemoSignup) {
         this.orders = orders;
         this.gateway = gateway;
         this.limiter = limiter;
@@ -51,16 +53,17 @@ class DemoLinkController {
         this.cashfree = cashfree;
         this.reconciliation = reconciliation;
         this.publicDemoSignup = publicDemoSignup && gateway.testMode();
+        this.googleDemoSignup = googleDemoSignup && gateway.testMode();
     }
 
     record CreateOrder(String orderReference, long amountPaise, PaymentLinkWhatsApp.Request whatsapp, DemoLinkOrders.Gateway gateway) {}
     record Workspace(boolean enabled, RazorpayGateway.Mode mode, boolean razorpayEnabled, boolean cashfreeEnabled, List<DemoLinkOrders.Summary> orders) {}
 
-    record DemoConfig(boolean signupEnabled) {}
+    record DemoConfig(boolean signupEnabled, boolean googleSignupEnabled) {}
 
     @GetMapping("/api/demo-config")
     DemoConfig demoConfig() {
-        return new DemoConfig(publicDemoSignup);
+        return new DemoConfig(publicDemoSignup, googleDemoSignup);
     }
 
     @GetMapping("/api/demo-orders")

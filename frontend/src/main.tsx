@@ -407,14 +407,17 @@ function Dashboard() {
 }
 
 function MerchantArea() {
-  const [signupEnabled, setSignupEnabled] = useState(false);
+  const [signup, setSignup] = useState<'google' | 'keycloak'>();
   const [account, setAccount] = useState<'checking' | 'signed-in' | 'signed-out' | 'failed'>('checking');
   useEffect(() => {
     document.title = 'TrackwayPay | Merchant dashboard';
     const controller = new AbortController();
     void fetch('/api/demo-config', { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
-      .then(config => { if (config?.signupEnabled === true) setSignupEnabled(true); })
+      .then(config => {
+        if (config?.googleSignupEnabled === true) setSignup('google');
+        else if (config?.signupEnabled === true) setSignup('keycloak');
+      })
       .catch(() => { /* Existing merchant sign-in works independently of signup. */ });
     initializeSession().then(ready => setAccount(ready ? 'signed-in' : 'signed-out')).catch(() => setAccount('failed'));
     return () => controller.abort();
@@ -429,8 +432,9 @@ function MerchantArea() {
         account === 'failed' ? <div className="notice" role="alert"><CircleHelp size={17}/> Sign-in is unavailable. Check Keycloak and reload.</div> :
         <div className="demo-order-actions">
           <button className="primary" onClick={() => void signIn().catch(() => setAccount('failed'))}>Sign in</button>
-          {signupEnabled && <button className="secondary" onClick={() => void registerDemo().catch(() => setAccount('failed'))}>
-            Create demo account
+          {signup && <button className="secondary" onClick={() =>
+            void (signup === 'google' ? signIn('google') : registerDemo()).catch(() => setAccount('failed'))}>
+            {signup === 'google' ? 'Create demo account with Google' : 'Create demo account'}
           </button>}
         </div>}
     </section>
