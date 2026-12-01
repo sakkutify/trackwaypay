@@ -43,6 +43,8 @@ spring:
     password: ${TRACKWAYPAY_DB_PASSWORD:trackwaypay-local}
 
 trackwaypay:
+  demo:
+    signup-enabled: ${TRACKWAYPAY_PUBLIC_DEMO_SIGNUP:false}
   razorpay:
     key-id: ${TRACKWAYPAY_RAZORPAY_TEST_KEY_ID:}
     key-secret: ${TRACKWAYPAY_RAZORPAY_TEST_KEY_SECRET:}
@@ -54,3 +56,8 @@ trackwaypay:
     live-merchants: ${TRACKWAYPAY_RAZORPAY_LIVE_MERCHANTS:}
   whatsapp:
     test-recipients: ${TRACKWAYPAY_WHATSAPP_TEST_RECIPIENTS:}
+
+  cashfree:
+    client-id: ${TRACKWAYPAY_CASHFREE_SANDBOX_CLIENT_ID:}
+    client-secret: ${TRACKWAYPAY_CASHFREE_SANDBOX_CLIENT_SECRET:}
+    webhook-url: ${TRACKWAYPAY_CASHFREE_SANDBOX_WEBHOOK_URL:}

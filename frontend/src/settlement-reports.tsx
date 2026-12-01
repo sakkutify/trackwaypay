@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { merchantRequest } from './api';
 
-type Source = 'RAZORPAY' | 'SIMULATOR';
+type Source = 'RAZORPAY' | 'CASHFREE' | 'SIMULATOR';
 type Status = 'MATCHED' | 'AMOUNT_MISMATCH' | 'AWAITING_SETTLEMENT' | 'MISSING_IN_REPORT' | 'MISSING_IN_LEDGER';
 type Finding = {
   kind: 'PAYMENT' | 'REFUND'; reference: string; ledgerPaise: number | null; reportPaise: number | null; status: Status;
@@ -69,6 +69,7 @@ export function SettlementReports({ testMode }: { testMode: boolean }) {
         <label>Gateway<select className="reconciliation-input" value={source}
           onChange={event => { setSource(event.target.value as Source); setRows(undefined); }}>
           <option value="RAZORPAY">Razorpay</option>
+          {testMode && <option value="CASHFREE">Cashfree Sandbox</option>}
           {testMode && <option value="SIMULATOR">TrackwayPay simulator</option>}
         </select></label>
         <label>From (UTC)<input className="reconciliation-input" type="date" required value={from}

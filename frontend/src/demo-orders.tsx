@@ -7,18 +7,23 @@ import './demo-orders.css';
 
 type State = 'LINK_PENDING' | 'AWAITING_PAYMENT' | 'FAILED' | 'PAID' | 'EXPIRED' | 'CANCELLED'
   | 'REFUND_PENDING' | 'REFUNDED' | 'REFUND_FAILED' | 'REFUND_UNAVAILABLE' | 'SIMULATED_REFUND';
+type Gateway = 'RAZORPAY' | 'CASHFREE';
+const gatewayName: Record<Gateway, string> = { RAZORPAY: 'Razorpay', CASHFREE: 'Cashfree' };
 type Order = {
   id: string;
   orderReference: string;
   amountPaise: number;
   state: State;
+  gateway: Gateway;
   checkoutUrl: string | null;
   createdAt: string;
   paidAt: string | null;
   refundedAt: string | null;
   simulatedSettlementAt: string | null;
 };
-type Workspace = { enabled: boolean; mode: 'TEST' | 'LIVE'; orders: Order[] };
+type Workspace = {
+  enabled: boolean; mode: 'TEST' | 'LIVE'; razorpayEnabled: boolean; cashfreeEnabled: boolean; orders: Order[];
+};
 type Details = {
   order: Order;
   timeline: { eventType: string; occurredAt: string }[];
@@ -36,7 +41,7 @@ type Refund = {
   providerId: string | null;
 };
 const refundLabels: Record<Refund['state'], string> = {
-  SUBMITTING: 'Awaiting confirmation', PENDING: 'Pending at Razorpay', PROCESSED: 'Confirmed',
+  SUBMITTING: 'Awaiting confirmation', PENDING: 'Pending at gateway', PROCESSED: 'Confirmed',
   FAILED: 'Failed', REJECTED: 'Declined by Razorpay', SIMULATED: 'Simulated',
 };
 const endpoint = '/api/demo-orders';
@@ -47,7 +52,7 @@ const labels: Record<State, string> = {
   REFUND_UNAVAILABLE: 'Razorpay declined refund', SIMULATED_REFUND: 'Refund simulated',
 };
 const detailsLabels: Record<string, string> = {
-  ...labels, ORDER_CREATED: 'Order created', LINK_CREATED: 'Razorpay link created',
+  ...labels, ORDER_CREATED: 'Order created', LINK_CREATED: 'Payment link created',
   PAYMENT: 'Payment', REFUND: 'Refund', SIMULATED_SETTLEMENT: 'Simulated settlement',
   PARTIAL_REFUND: 'Custom refund', SIMULATED_PARTIAL_REFUND: 'Simulated custom refund',
   PARTIAL_REFUND_REQUESTED: 'Custom refund requested', PARTIAL_REFUND_PROCESSED: 'Custom refund confirmed',
@@ -59,7 +64,7 @@ const date = (time: string) => new Intl.DateTimeFormat('en-IN', {
 }).format(new Date(time));
 const errorText = (error: unknown) => {
   if (error instanceof ApiError) {
-    if (error.status === 502) return 'Razorpay did not confirm the request. Retry using this order.';
+    if (error.status === 502) return 'The payment gateway did not confirm the request. Retry using this order.';
     if (error.status === 403) return 'The merchant or recipient is not authorized in this environment.';
     if (error.status === 409) return 'This order already has different details or its current status does not allow this action.';
   }
@@ -72,6 +77,7 @@ export function DemoOrders() {
   const [selected, setSelected] = useState('');
   const [reference, setReference] = useState('');
   const [amount, setAmount] = useState('');
+  const [preferredGateway, setPreferredGateway] = useState<Gateway>('RAZORPAY');
   const [mobile, setMobile] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [consent, setConsent] = useState(false);
@@ -140,6 +146,9 @@ export function DemoOrders() {
     }
   }
 
+  const selectedGateway = workspace?.cashfreeEnabled && (preferredGateway === 'CASHFREE' || !workspace.razorpayEnabled)
+    ? 'CASHFREE' : 'RAZORPAY';
+
   function create(event: FormEvent) {
     event.preventDefault();
     const value = /^(\d{1,6})(?:\.(\d{1,2}))?$/.exec(amount.trim());
@@ -154,7 +163,7 @@ export function DemoOrders() {
       return;
     }
     const input = JSON.stringify({
-      orderReference: reference.trim(), amountPaise,
+      orderReference: reference.trim(), amountPaise, gateway: selectedGateway,
       whatsapp: notifyCustomer ? { mobile: mobile.trim(), customerName: customerName.trim(), consent } : undefined,
     });
     if (creation.current?.input !== input) creation.current = { input, key: crypto.randomUUID() };
@@ -218,7 +227,7 @@ export function DemoOrders() {
     {actionError && <p className="notice" role="alert">{actionError}</p>}
     {!workspace && !loadError && <p role="status">Loading payment links…</p>}
     {workspace && !workspace.enabled && <p className="notice" role="status">
-      Razorpay {modeLabel} is temporarily unavailable. Previously created orders are still visible.
+      Payments are temporarily unavailable in {modeLabel}. Previously created orders are still visible.
     </p>}
     {workspace?.enabled && <form className="list demo-order-form" onSubmit={create}>
       <div>
@@ -226,6 +235,11 @@ export function DemoOrders() {
           <h2>Create a payment link</h2><span className="sandbox">{modeLabel}</span>
         </div>
         <p className="workspace-caption">{testMode ? 'Test links use sample payments.' : 'Live links accept real payments.'}</p>
+        <label>Payment gateway<select className="reconciliation-input" value={selectedGateway} disabled={busy}
+          onChange={event => setPreferredGateway(event.target.value as Gateway)}>
+          {workspace.razorpayEnabled && <option value="RAZORPAY">Razorpay</option>}
+          {workspace.cashfreeEnabled && <option value="CASHFREE">Cashfree Sandbox</option>}
+        </select></label>
       </div>
       <label>Order reference<input value={reference} onChange={event => setReference(event.target.value)}
         required maxLength={100} placeholder="ORD-1024" disabled={busy}/></label>
@@ -251,17 +265,17 @@ export function DemoOrders() {
       <section className="list" aria-label="Payment link orders">
         <div className="list-heading"><h2>Recent payment link orders</h2></div>
         {workspace.orders.length ? <div className="table-overflow"><table>
-          <thead><tr><th>Order</th><th>Amount</th><th>Payment status</th></tr></thead>
+          <thead><tr><th>Order</th><th>Gateway</th><th>Amount</th><th>Payment status</th></tr></thead>
           <tbody>{workspace.orders.map(item => <tr key={item.id} className={selected === item.id ? 'selected' : ''}>
             <td><button type="button" className="row-button" aria-pressed={selected === item.id} disabled={busy}
               onClick={() => { setSelected(item.id); setActionError(''); setConfirmRefund(false); setRefundAmount(''); }}>{item.orderReference}</button></td>
-            <td className="numeric">{money(item.amountPaise)}</td><td>{labels[item.state]}</td>
+            <td>{gatewayName[item.gateway]}</td><td className="numeric">{money(item.amountPaise)}</td><td>{labels[item.state]}</td>
           </tr>)}</tbody>
         </table></div> : <p className="empty">No payment links yet.</p>}
       </section>
       {selected && <section className="list demo-order-details" aria-label="Order details">
         {!order ? <p role="status">Loading order…</p> : <>
-          <div className="demo-order-title"><h2>{order.orderReference}</h2><span className="sandbox">{modeLabel}</span></div>
+          <div className="demo-order-title"><h2>{order.orderReference}</h2><span className="sandbox">{gatewayName[order.gateway]} · {modeLabel}</span></div>
           <p className="demo-order-amount">{money(order.amountPaise)}</p>
           <p role="status">{labels[order.state]}{order.simulatedSettlementAt && ' · Settlement simulated'}</p>
           {order.checkoutUrl && workspace.enabled && <div className="demo-order-actions">
