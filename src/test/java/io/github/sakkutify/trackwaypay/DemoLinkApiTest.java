@@ -61,6 +61,7 @@ class DemoLinkApiTest {
 
     @Autowired private JdbcClient jdbc;
     @Autowired private CashfreeGateway cashfree;
+    private static final AtomicInteger SHARED_LINK_REQUESTS = new AtomicInteger();
     @Autowired private PlatformTransactionManager transactions;
     @LocalServerPort private int port;
     private final HttpClient http = HttpClient.newHttpClient();
@@ -86,6 +87,7 @@ class DemoLinkApiTest {
         MerchantRateLimiter demoOrderLimiter(StringRedisTemplate redis) {
             return new MerchantRateLimiter(redis, 60, Duration.ofMinutes(1)) {
                 @Override void reserve(UUID merchantId) {}
+                @Override void reserveSharedDemoLinks() { SHARED_LINK_REQUESTS.incrementAndGet(); }
             };
         }
     }
@@ -351,7 +353,9 @@ class DemoLinkApiTest {
         var workspace = call("GET", API, merchant, null, null, 200);
         assertThat(workspace.path("cashfreeEnabled").asBoolean()).isTrue();
         assertThat(call("GET", "/api/demo-config", null, null, null, 200).path("signupEnabled").asBoolean()).isFalse();
+        int priorRequests = SHARED_LINK_REQUESTS.get();
         var created = call("POST", API, merchant, key, body, 201).path("order");
+        assertThat(SHARED_LINK_REQUESTS.get()).isEqualTo(priorRequests + 1);
         String id = created.path("id").asText();
         String path = API + "/" + id;
         assertThat(created.path("gateway").asText()).isEqualTo("CASHFREE");

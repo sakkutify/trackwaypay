@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
 const issuer = 'http://localhost:8081/realms/trackwaypay';
 const dashboard = 'http://127.0.0.1:5173';
 const clientId = 'trackwaypay-dashboard';
 const redirect = dashboard + '/';
+const demoSignup = !/^false$/i.test(process.env.TRACKWAYPAY_PUBLIC_DEMO_SIGNUP ?? 'true');
+
+const offConfig = JSON.parse(execFileSync('docker', ['compose', '--profile', 'app', 'config', '--format', 'json'], {
+  env: { ...process.env, TRACKWAYPAY_PUBLIC_DEMO_SIGNUP: 'false' }, encoding: 'utf8'
+}));
+for (const service of ['keycloak', 'api']) {
+  assert.equal(offConfig.services[service].environment.TRACKWAYPAY_PUBLIC_DEMO_SIGNUP, 'false',
+    service + ' must receive the disabled signup flag');
+}
 
 async function until(check, message, timeout = 75000) {
   const deadline = Date.now() + timeout;
@@ -36,6 +46,7 @@ async function login(username, password, createAccount = false) {
   const sessionCookies = () => [...cookies.values()].join('; ');
   rememberCookies(page);
   let html = await page.text();
+  if (!demoSignup) assert.doesNotMatch(html, /\/login-actions\/registration/);
   if (createAccount) {
     const register = html.match(/href="([^"]*\/login-actions\/registration[^"]*)"/);
     assert.ok(register, 'Keycloak registration link');
@@ -79,8 +90,10 @@ assert.match(await (await fetch(dashboard)).text(), /<div id="root"><\/div>/);
 const first = await login('merchant-a', 'trackwaypay-local-a');
 const demoConfig = await fetch(dashboard + '/api/demo-config');
 assert.equal(demoConfig.status, 200);
-assert.equal((await demoConfig.json()).signupEnabled, true);
-const second = await login('visitor-' + randomUUID().slice(0, 8), 'Trackway-demo-fixture!123', true);
+assert.equal((await demoConfig.json()).signupEnabled, demoSignup);
+const second = demoSignup
+  ? await login('visitor-' + randomUUID().slice(0, 8), 'Trackway-demo-fixture!123', true)
+  : await login('merchant-b', 'trackwaypay-local-b');
 const authorizationKey = randomUUID();
 const order = { orderReference: 'compose-' + authorizationKey.slice(0, 8), amountPaise: 100000 };
 const request = (path, token, options = {}) => fetch(dashboard + '/api/payments' + path, {

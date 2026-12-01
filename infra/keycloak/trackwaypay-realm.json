@@ -2,7 +2,7 @@
   "realm": "trackwaypay",
   "enabled": true,
   "sslRequired": "external",
-  "registrationAllowed": true,
+  "registrationAllowed": "${TRACKWAYPAY_PUBLIC_DEMO_SIGNUP:false}",
   "clients": [
     {
       "clientId": "trackwaypay-dashboard",

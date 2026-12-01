@@ -80,7 +80,7 @@ class DemoLinkController {
                                  @RequestBody CreateOrder input) {
         var provider = input.gateway() == null ? DemoLinkOrders.Gateway.RAZORPAY : input.gateway();
         UUID merchant = reserve(jwt);
-        if (publicDemoSignup) limiter.reserveSharedDemoLinks();
+        if (gateway.testMode()) limiter.reserveSharedDemoLinks();
         return orders.create(merchant, key, input.orderReference(), input.amountPaise(), whatsapp.validate(input.whatsapp()), provider);
     }
 

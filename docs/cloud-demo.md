@@ -149,14 +149,20 @@ payment records and mapping its settlement exports into the same report format.
 
 The sandbox dashboard can display a **Create demo account** button. It uses Keycloak self-registration,
 and the payment APIs use the new account's authenticated subject as the merchant identity. The shared
-demo link quota applies when public signup is enabled.
+demo link quota applies to Test Mode link creation, including when signup is disabled.
 
 For the existing hosted realm, configure SMTP and send a Keycloak test email. In **Realm settings →
 Login**, enable **User registration**, **Verify email** and **Forgot password**. Confirm any existing
 demo-user email is verified before enabling realm-wide verification. Set
 `TRACKWAYPAY_PUBLIC_DEMO_SIGNUP=true` on the Test Mode app service to show the dashboard button.
 Existing Keycloak realm imports are skipped, so apply these settings to the running realm deliberately
-after the release review. Local Compose uses a disposable realm for signup testing.
+after the release review. To close hosted signup, disable registration in Keycloak and set the app
+flag to false.
+
+Local Compose supplies the same signup flag to Keycloak and the app. Signup defaults to enabled
+on the loopback-only stack. Set `TRACKWAYPAY_PUBLIC_DEMO_SIGNUP=false` before starting it to use only
+the preconfigured accounts. Recreate the local Keycloak container when changing this flag, so it
+imports the setting into the new disposable realm.
 
 Set these variables on the app service to enable Cashfree on Test Mode only:
 
