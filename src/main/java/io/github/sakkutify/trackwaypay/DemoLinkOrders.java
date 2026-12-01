@@ -498,7 +498,7 @@ final class DemoLinkOrders {
                 tx.executeWithoutResult(status -> {
                     if (!applyPartialRefund(owned(merchant, orderId, true), update)) throw RazorpayGateway.providerUnavailable();
                 });
-            } catch (RazorpayGateway.RefundRejected rejected) {
+            } catch (RazorpayGateway.RefundRejected | CashfreeGateway.RefundRejected rejected) {
                 tx.executeWithoutResult(status -> {
                     owned(merchant, orderId, true);
                     jdbc.sql("""

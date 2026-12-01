@@ -397,6 +397,25 @@ class DemoLinkApiTest {
                 .containsExactly("MATCHED", "AMOUNT_MISMATCH");
         assertThat(compare("RAZORPAY", report).valueStream().map(entry -> entry.path("status").asText()))
                 .containsExactly("MISSING_IN_LEDGER", "MISSING_IN_LEDGER");
+
+        String retryKey = UUID.randomUUID().toString();
+        CASHFREE.refundErrors.put(reference, 503);
+        call("POST", path + "/refunds", merchant, retryKey, amount, 502);
+        var submitting = assertState(path, "PAID").path("refunds").get(1);
+        assertThat(submitting.path("state").asText()).isEqualTo("SUBMITTING");
+        CASHFREE.refundErrors.put(reference, 409);
+        call("POST", path + "/refunds", merchant, retryKey, amount, 502);
+        assertThat(assertState(path, "PAID").path("refunds").get(1)).isEqualTo(submitting);
+        CASHFREE.refundErrors.put(reference, 400);
+        var rejectedDetails = call("POST", path + "/refunds", merchant, retryKey, amount, 200);
+        var rejected = rejectedDetails.path("refunds").get(1);
+        assertThat(rejected.path("id")).isEqualTo(submitting.path("id"));
+        assertThat(rejected.path("state").asText()).isEqualTo("REJECTED");
+        assertThat(rejectedDetails.path("refundablePaise").asLong()).isEqualTo(23998);
+        assertThat(rejectedDetails.path("ledger")).isEqualTo(confirmed.path("ledger"));
+        CASHFREE.refundErrors.put(reference, 503);
+        assertThat(call("POST", path + "/refunds", merchant, retryKey, amount, 200).path("refunds"))
+                .isEqualTo(rejectedDetails.path("refunds"));
     }
 
     private void cashfreeHook(String body, boolean valid, int expected) throws Exception {
@@ -508,6 +527,7 @@ class DemoLinkApiTest {
         private final HttpServer server;
         private final Map<String, CashfreeLink> links = new ConcurrentHashMap<>();
         private final java.util.Set<String> paid = ConcurrentHashMap.newKeySet();
+        private final Map<String, Integer> refundErrors = new ConcurrentHashMap<>();
 
         CashfreeStub() {
             try {
@@ -561,6 +581,11 @@ class DemoLinkApiTest {
                         String receipt = body.path("refund_id").asText();
                         if (!receipt.equals(request.getRequestHeaders().getFirst("x-idempotency-key"))) {
                             ProviderStub.reply(request, 400, Map.of());
+                            return;
+                        }
+                        Integer refundError = refundErrors.get(link.reference());
+                        if (refundError != null) {
+                            ProviderStub.reply(request, refundError, Map.of());
                             return;
                         }
                         ProviderStub.reply(request, 200, link.refund(receipt, body.path("refund_amount").decimalValue(), "PENDING"));

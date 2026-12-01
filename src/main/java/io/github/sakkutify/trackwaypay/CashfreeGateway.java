@@ -75,7 +75,7 @@ final class CashfreeGateway {
     }
 
     JsonNode findLink(String reference) {
-        JsonNode result = request("links/" + reference, null, null, true);
+        JsonNode result = request("links/" + reference, null, null, ResponsePolicy.ALLOW_MISSING);
         return result == null ? null : normalizeLink(result);
     }
 
@@ -85,7 +85,7 @@ final class CashfreeGateway {
                 "link_partial_payments", false, "link_auto_reminders", false,
                 "customer_details", Map.of("customer_name", "TrackwayPay sandbox", "customer_phone", "9999999999"),
                 "link_notify", Map.of("send_sms", false, "send_email", false, "send_whatsapp", false),
-                "link_meta", Map.of("notify_url", webhook)), orderId, false);
+                "link_meta", Map.of("notify_url", webhook)), orderId, ResponsePolicy.REQUIRED);
         return normalizeLink(created);
     }
 
@@ -93,7 +93,7 @@ final class CashfreeGateway {
         JsonNode link = findLink(reference);
         if (link == null) throw unavailable();
         if (!"paid".equals(link.path("status").asText())) return new Snapshot(link, null);
-        JsonNode orders = request("links/" + reference + "/orders?status=PAID", null, null, false);
+        JsonNode orders = request("links/" + reference + "/orders?status=PAID", null, null, ResponsePolicy.REQUIRED);
         if (!orders.isArray() || orders.size() != 1) throw unavailable();
         JsonNode order = orders.get(0);
         String orderId = identifier(order.path("order_id").asText(""));
@@ -101,7 +101,7 @@ final class CashfreeGateway {
                 || !"INR".equals(order.path("order_currency").asText())
                 || paise(order, "order_amount") != link.path("amount").asLong()) throw unavailable();
 
-        JsonNode payments = request("orders/" + orderId + "/payments", null, null, false);
+        JsonNode payments = request("orders/" + orderId + "/payments", null, null, ResponsePolicy.REQUIRED);
         if (!payments.isArray()) throw unavailable();
         JsonNode successful = null;
         for (JsonNode attempt : payments) {
@@ -120,12 +120,12 @@ final class CashfreeGateway {
     JsonNode createRefund(String providerOrder, long amount, UUID operationId) {
         return normalizeRefund(entity(request("orders/" + unprefix(providerOrder, ORDER) + "/refunds",
                 Map.of("refund_id", operationId.toString(), "refund_amount", BigDecimal.valueOf(amount, 2), "refund_speed", "STANDARD"),
-                operationId, false)));
+                operationId, ResponsePolicy.REFUND_CREATION)));
     }
 
     JsonNode getRefund(String providerOrder, UUID operationId) {
         return normalizeRefund(entity(request("orders/" + unprefix(providerOrder, ORDER) + "/refunds/" + operationId,
-                null, null, false)));
+                null, null, ResponsePolicy.REQUIRED)));
     }
 
     String orderKey(JsonNode refund) {
@@ -208,7 +208,15 @@ final class CashfreeGateway {
         }
     }
 
-    private JsonNode request(String path, Map<String, ?> payload, UUID key, boolean allowMissing) {
+    private enum ResponsePolicy { REQUIRED, ALLOW_MISSING, REFUND_CREATION }
+
+    static final class RefundRejected extends ResponseStatusException {
+        RefundRejected() {
+            super(HttpStatus.BAD_REQUEST, "Cashfree rejected the refund");
+        }
+    }
+
+    private JsonNode request(String path, Map<String, ?> payload, UUID key, ResponsePolicy policy) {
         requireEnabled();
         var builder = HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(8))
                 .header("x-api-version", API_VERSION).header("x-client-id", clientId).header("x-client-secret", secret)
@@ -219,8 +227,12 @@ final class CashfreeGateway {
             else builder.header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload)));
             var response = http.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
-            if (allowMissing && response.statusCode() == 404) return null;
-            if (response.statusCode() < 200 || response.statusCode() >= 300) throw unavailable();
+            int status = response.statusCode();
+            if (policy == ResponsePolicy.ALLOW_MISSING && status == 404) return null;
+            if (policy == ResponsePolicy.REFUND_CREATION && (status == 400 || status == 422)) {
+                throw new RefundRejected();
+            }
+            if (status < 200 || status >= 300) throw unavailable();
             JsonNode value = json.readTree(response.body());
             if (value == null || !(value.isArray() || value.isObject())) throw unavailable();
             return value;

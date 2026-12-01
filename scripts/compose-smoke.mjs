@@ -8,12 +8,23 @@ const clientId = 'trackwaypay-dashboard';
 const redirect = dashboard + '/';
 const demoSignup = !/^false$/i.test(process.env.TRACKWAYPAY_PUBLIC_DEMO_SIGNUP ?? 'true');
 
+const cashfreeConfig = {
+  TRACKWAYPAY_CASHFREE_SANDBOX_CLIENT_ID: 'compose-config-fixture',
+  TRACKWAYPAY_CASHFREE_SANDBOX_CLIENT_SECRET: 'compose-config-secret-fixture',
+  TRACKWAYPAY_CASHFREE_SANDBOX_WEBHOOK_URL: 'https://example.test/api/cashfree/test-webhook',
+};
 const offConfig = JSON.parse(execFileSync('docker', ['compose', '--profile', 'app', 'config', '--format', 'json'], {
-  env: { ...process.env, TRACKWAYPAY_PUBLIC_DEMO_SIGNUP: 'false' }, encoding: 'utf8'
+  env: { ...process.env, ...cashfreeConfig, TRACKWAYPAY_PUBLIC_DEMO_SIGNUP: 'false' }, encoding: 'utf8'
 }));
 for (const service of ['keycloak', 'api']) {
   assert.equal(offConfig.services[service].environment.TRACKWAYPAY_PUBLIC_DEMO_SIGNUP, 'false',
     service + ' must receive the disabled signup flag');
+}
+for (const service of ['api', 'worker']) {
+  const environment = offConfig.services[service].environment;
+  for (const [name, value] of Object.entries(cashfreeConfig)) {
+    assert.equal(environment[name], value, service + ' must receive ' + name);
+  }
 }
 
 async function until(check, message, timeout = 75000) {
