@@ -45,6 +45,7 @@ spring:
 trackwaypay:
   demo:
     signup-enabled: ${TRACKWAYPAY_PUBLIC_DEMO_SIGNUP:false}
+    google-signup-enabled: ${TRACKWAYPAY_GOOGLE_DEMO_SIGNUP:false}
   razorpay:
     key-id: ${TRACKWAYPAY_RAZORPAY_TEST_KEY_ID:}
     key-secret: ${TRACKWAYPAY_RAZORPAY_TEST_KEY_SECRET:}

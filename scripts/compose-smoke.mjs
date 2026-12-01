@@ -91,18 +91,18 @@ async function login(username, password, createAccount = false) {
     })
   });
   assert.equal(exchanged.status, 200);
-  return (await exchanged.json()).access_token;
+  return exchanged.json();
 }
 
 await until(async () => (await fetch(issuer + '/.well-known/openid-configuration')).ok, 'Keycloak did not start');
 await until(async () => (await fetch(dashboard + '/api/payments')).status === 401, 'Dashboard proxy did not reach API');
 assert.match(await (await fetch(dashboard)).text(), /<div id="root"><\/div>/);
 
-const first = await login('merchant-a', 'trackwaypay-local-a');
+const { access_token: first, id_token: idToken, refresh_token: refreshToken } = await login('merchant-a', 'trackwaypay-local-a');
 const demoConfig = await fetch(dashboard + '/api/demo-config');
 assert.equal(demoConfig.status, 200);
 assert.equal((await demoConfig.json()).signupEnabled, demoSignup);
-const second = demoSignup
+const { access_token: second } = demoSignup
   ? await login('visitor-' + randomUUID().slice(0, 8), 'Trackway-demo-fixture!123', true)
   : await login('merchant-b', 'trackwaypay-local-b');
 const authorizationKey = randomUUID();
@@ -161,3 +161,18 @@ const foreignFinding = (await foreignReport.json()).find(row => row.reference ==
 assert.equal(foreignFinding?.status, 'MISSING_IN_LEDGER');
 assert.equal(foreignFinding?.ledgerPaise, null);
 console.log('Settlement report passed: payment match, refund discrepancy and merchant scoping.');
+
+assert.ok(idToken && refreshToken, 'Keycloak supplied logout and refresh tokens');
+const logout = await fetch(issuer + '/protocol/openid-connect/logout', {
+  method: 'POST', redirect: 'manual', headers: { Origin: dashboard },
+  body: new URLSearchParams({ client_id: clientId, id_token_hint: idToken, post_logout_redirect_uri: redirect })
+});
+assert.ok([302, 303].includes(logout.status), 'Keycloak redirects from POST logout');
+assert.equal(logout.headers.get('location'), redirect);
+const refreshAfterLogout = await fetch(issuer + '/protocol/openid-connect/token', {
+  method: 'POST',
+  body: new URLSearchParams({ grant_type: 'refresh_token', client_id: clientId, refresh_token: refreshToken })
+});
+assert.equal(refreshAfterLogout.status, 400);
+assert.equal((await refreshAfterLogout.json()).error, 'invalid_grant');
+console.log('POST logout passed: clean redirect and Keycloak session invalidated.');

@@ -8,9 +8,14 @@ export const session = new Keycloak({
 
 let sessionReady: Promise<boolean> | undefined;
 export const initializeSession = () => sessionReady ??= session.init({ pkceMethod: 'S256', checkLoginIframe: false });
-export const signIn = () => session.login({ redirectUri: window.location.origin + '/dashboard' });
+export const signIn = (idpHint?: 'google') => session.login({
+  redirectUri: window.location.origin + '/dashboard', idpHint,
+});
 export const registerDemo = () => session.register({ redirectUri: window.location.origin + '/dashboard' });
-export const signOut = () => session.logout({ redirectUri: window.location.origin + '/' });
+export const signOut = () => session.logout({
+  redirectUri: window.location.origin + '/',
+  logoutMethod: 'POST',
+});
 
 export const statuses = ['AUTHORIZED', 'CAPTURED', 'SETTLED', 'REFUNDED', 'CANCELLED', 'DECLINED'] as const;
 export type Status = typeof statuses[number];
