@@ -14,6 +14,23 @@ permissions:
 jobs:
   analysis:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: trackwaypay_test
+          POSTGRES_USER: trackwaypay
+          POSTGRES_PASSWORD: trackwaypay-test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U trackwaypay -d trackwaypay_test" --health-interval 5s --health-timeout 3s --health-retries 12
+      redis:
+        image: redis:8-alpine
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 12
+    env:
+      TRACKWAYPAY_DB_URL: jdbc:postgresql://127.0.0.1:5432/trackwaypay_test
+      TRACKWAYPAY_DB_USER: trackwaypay
+      TRACKWAYPAY_DB_PASSWORD: trackwaypay-test
 
     steps:
       - name: Check out repository
@@ -28,14 +45,30 @@ jobs:
           java-version: '21'
           cache: maven
 
+      - name: Run tests and generate JaCoCo coverage
+        run: |
+          mvn -B -ntp \
+            org.jacoco:jacoco-maven-plugin:0.8.13:prepare-agent \
+            verify \
+            org.jacoco:jacoco-maven-plugin:0.8.13:report
+          test -s target/site/jacoco/jacoco.xml
+
+      - name: Upload JaCoCo coverage report
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: jacoco-coverage
+          path: target/site/jacoco/jacoco.xml
+          if-no-files-found: error
+
       - name: Analyze with SonarQube Cloud
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
         run: |
-          mvn -B -ntp -DskipTests test-compile \
+          mvn -B -ntp \
             org.sonarsource.scanner.maven:sonar-maven-plugin:5.8.0.7211:sonar \
             -Dsonar.organization=sakkutify \
             -Dsonar.projectKey="$SONAR_PROJECT_KEY" \
-            -Dsonar.maven.scanAll=true
+            -Dsonar.maven.scanAll=true \
+            -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
