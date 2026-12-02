@@ -1,0 +1,6 @@
+version: 3
+inheritance: true
+reviews:
+  behavior:
+    auto_approvals:
+      enabled: true

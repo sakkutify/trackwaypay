@@ -46,6 +46,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @EnabledIfEnvironmentVariable(named = "TRACKWAYPAY_DB_URL", matches = "jdbc:postgresql:.*")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "trackwaypay.settlement.enabled=false",
+        "trackwaypay.demo.google-signup-enabled=true",
         "trackwaypay.whatsapp.test-recipients=+919876543210"
 })
 @Import({PaymentApiTest.TestTokens.class, DemoLinkApiTest.ProviderConfig.class})
@@ -352,7 +353,9 @@ class DemoLinkApiTest {
         String body = "{\"orderReference\":\"cashfree-flow\",\"amountPaise\":24999,\"gateway\":\"CASHFREE\"}";
         var workspace = call("GET", API, merchant, null, null, 200);
         assertThat(workspace.path("cashfreeEnabled").asBoolean()).isTrue();
-        assertThat(call("GET", "/api/demo-config", null, null, null, 200).path("signupEnabled").asBoolean()).isFalse();
+        var demoConfig = call("GET", "/api/demo-config", null, null, null, 200);
+        assertThat(demoConfig.path("signupEnabled").asBoolean()).isFalse();
+        assertThat(demoConfig.path("googleSignupEnabled").asBoolean()).isTrue();
         int priorRequests = SHARED_LINK_REQUESTS.get();
         var created = call("POST", API, merchant, key, body, 201).path("order");
         assertThat(SHARED_LINK_REQUESTS.get()).isEqualTo(priorRequests + 1);
