@@ -153,7 +153,7 @@ demo link quota applies to Test Mode link creation, including when signup is dis
 
 When the hosted realm has a Google provider with alias `google`, set
 `TRACKWAYPAY_GOOGLE_DEMO_SIGNUP=true` on the Test Mode app service. The dashboard then shows
-**Create demo account with Google** and opens the Google sign-in flow. On first sign-in, Keycloak
+**Create account** and opens the Google sign-in flow when the merchant selects it. On first sign-in, Keycloak
 creates the account through its first broker login flow. The email/password registration toggle
 remains separate.
 

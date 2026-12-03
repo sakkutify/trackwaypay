@@ -51,7 +51,7 @@ h1 { font-size: clamp(2rem, 3.5vw, 2.6rem); letter-spacing: -.052em; line-height
 h2 { font-size: 1.25rem; letter-spacing: -.025em; }
 h3 { font-size: .96rem; }
 .brand { text-decoration: none; display: flex; align-items: center; gap: 10px; color: var(--ink); font-size: 1.25rem; letter-spacing: -.045em; font-weight: 775; white-space: nowrap; }
-.brand-icon { border-radius: 9px; background: var(--brand-chip); color: var(--brand-chip-ink); width: 34px; height: 34px; display: grid; place-items: center; flex: none; }
+.brand-icon { display: block; width: 34px; height: 34px; flex: none; }
 .avatar { width: 33px; height: 33px; display: grid; place-items: center; background: var(--brand-chip); color: var(--brand-chip-ink); border-radius: 7px; font-weight: 680; flex: none; }
 .workspace-nav button, .signout { background: none; border: 0; color: var(--muted); display: flex; align-items: center; gap: 11px; text-align: left; padding: 11px; border-radius: 8px; min-height: 42px; font-size: .9rem; font-weight: 630; }
 .workspace-nav button:hover, .signout:hover { background: var(--hover); color: var(--ink); }
