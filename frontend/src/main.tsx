@@ -430,12 +430,12 @@ function MerchantArea() {
       <p>Manage sandbox payments, settlements and ledger entries.</p>
       {account === 'checking' ? <p role="status">Connecting to Keycloak…</p> :
         account === 'failed' ? <div className="notice" role="alert"><CircleHelp size={17}/> Sign-in is unavailable. Check Keycloak and reload.</div> :
-        <div className="demo-order-actions">
+        <div className="login-actions">
           <button className="primary" onClick={() => void signIn().catch(() => setAccount('failed'))}>Sign in</button>
-          {signup.google && <button className="secondary" onClick={() => void signIn('google').catch(() => setAccount('failed'))}>
-            Create demo account with Google
+          {signup.google && <button className="primary" aria-label="Create account with Google" onClick={() => void signIn('google').catch(() => setAccount('failed'))}>
+            Create account
           </button>}
-          {signup.keycloak && <button className="secondary" onClick={() => void registerDemo().catch(() => setAccount('failed'))}>
+          {signup.keycloak && <button className="primary" onClick={() => void registerDemo().catch(() => setAccount('failed'))}>
             Create demo account
           </button>}
         </div>}

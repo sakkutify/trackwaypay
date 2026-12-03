@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Check, CreditCard, Landmark, Play, RefreshCw, Webhook } from 'lucide-react';
-import { Brand } from './brand';
+import { LandingHeader } from './landing-header';
 import { Features, LandingFooter, PaymentMethods } from './landing-sections';
 import './landing.css';
 import './landing-sections.css';
@@ -97,15 +97,7 @@ export function Landing() {
   const stage = stages[demo.step];
 
   return <div className="landing" ref={landing}>
-    <header className="landing-header landing-wrap">
-      <Brand/>
-      <nav className="landing-header-actions" aria-label="TrackwayPay">
-        <a className="landing-nav-link" href="#features">Features</a>
-        <a className="landing-nav-link" href="#payment-methods">Payment methods</a>
-        <a className="landing-nav-link" href="#payment-demo">Payment demo</a>
-        <a className="landing-link" href="/dashboard">Merchant dashboard</a>
-      </nav>
-    </header>
+    <LandingHeader/>
     <main className="landing-wrap">
       <section className="landing-hero" ref={heroSection} aria-labelledby="hero-title">
         <div className="hero-copy">
